@@ -41,3 +41,6 @@ bin/**
 
 # Stray archives
 *.zip
+
+# Local scratch files
+temp/
