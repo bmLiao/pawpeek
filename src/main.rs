@@ -200,6 +200,22 @@ fn main() {
         return;
     }
 
+    // 測試版限定：在寵物頁執行 JS（例：pawpeek --js "togglePanel('help')"）
+    if cfg!(debug_assertions) && args.len() >= 3 && args[1] == "--js" {
+        let line = serde_json::json!({ "cmd": format!("js:{}", args[2..].join(" ")) }).to_string();
+        if send_raw_json(port, line.as_bytes()).is_err() { println!("桌寵目前沒有在執行。"); }
+        return;
+    }
+
+    // 測試版限定：把寵物視窗畫面存成 PNG（macOS；例：pawpeek --snapshot /tmp/pet.png）
+    if cfg!(debug_assertions) && args.len() >= 3 && args[1] == "--snapshot" {
+        let path = std::path::Path::new(&args[2]);
+        let path = if path.is_absolute() { path.to_path_buf() } else { env::current_dir().unwrap_or_default().join(path) };
+        let line = serde_json::json!({ "cmd": format!("snapshot:{}", path.display()) }).to_string();
+        if send_raw_json(port, line.as_bytes()).is_err() { println!("桌寵目前沒有在執行。"); }
+        return;
+    }
+
     if args.len() >= 2 && args[1] == "--set-skin" {
         // 名稱可能含空白：其餘參數全部接起來
         set_skin(port, &args[2..].join(" "));

@@ -95,7 +95,7 @@ fn process_table() -> std::collections::HashMap<u32, (u32, String)> {
 #[cfg(unix)]
 fn process_table() -> std::collections::HashMap<u32, (u32, String)> {
     let mut map = std::collections::HashMap::new();
-    let Ok(out) = std::process::Command::new("ps").args(["-axo", "pid=,ppid=,comm="])
+    let Ok(out) = std::process::Command::new("/bin/ps").env("LC_ALL", "C").args(["-axo", "pid=,ppid=,comm="])
         .stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output() else { return map };
     for line in String::from_utf8_lossy(&out.stdout).lines() {
         if let Some((pid, ppid, comm)) = parse_ps_line(line) {
@@ -159,10 +159,12 @@ pub fn start_time(pid: u32) -> Option<u64> {
         if ok == 0 { return None; }
         Some(((c.high as u64) << 32) | c.low as u64)
     }
-    // `ps -o lstart=` 是秒級的啟動時刻文字（例：Wed Nov 18 10:00:00 2026），雜湊成數字比對
+    // `ps -o lstart=` 是秒級的啟動時刻文字（例：Wed Nov 18 10:00:00 2026），雜湊成數字比對。
+    // 文字會隨語系改變（zh_TW 會印「一 11月/30 ...」），固定 LC_ALL=C 讓同一個程序永遠得到同一個值；
+    // 用 /bin/ps 絕對路徑，不依賴 hook 環境的 PATH（macOS 與 Linux 都在這裡）
     #[cfg(unix)]
     {
-        let out = std::process::Command::new("ps").args(["-o", "lstart=", "-p", &pid.to_string()])
+        let out = std::process::Command::new("/bin/ps").env("LC_ALL", "C").args(["-o", "lstart=", "-p", &pid.to_string()])
             .stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
         let text = String::from_utf8_lossy(&out.stdout);
         let text = text.trim();

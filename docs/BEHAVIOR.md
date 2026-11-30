@@ -90,8 +90,9 @@ idle 循環 ──┬─ 自言自語（滿 20 秒後每 10 秒擲骰）→ jump
 | 外觀 | 水平翻轉 | 拖曳中往左移動 ≥6px；離開拖曳取消 |
 | 外觀 | 縮放 | `[` / `]` |
 | 外觀 | 換皮膚 | F1 面板（§3.5）、`/set-skin`、`/skin`、啟動時讀 `PET_SKIN` |
+| 泡泡 | 閉嘴模式 | F2 開關：只留需要使用者操作或通知的台詞，記住設定（§3.7） |
 | 外觀 | 小寵物 | F3 開關：右下角三隻同皮膚小寵物排成三角形；待機各自動作，其他狀態跟主體一致（§3.6） |
-| 位置 | 移動視窗 | 拖曳（任何狀態都能移動；macOS 除外） |
+| 位置 | 移動視窗 | 拖曳（任何狀態都能移動） |
 | 泡泡・特殊 | 打招呼 / 告別 / 縮放 / 外觀 / 更新提醒 | §3.4；會擋住其他台詞 |
 | 泡泡・暫時 | 進入待機的一句、自言自語、單擊、雙擊 | 3～4 秒後回持久台詞或淡出 |
 | 泡泡・持久 | `state_bubble.*`、拖曳台詞 | 一直顯示到狀態改變 |
@@ -205,6 +206,7 @@ VS Code Copilot 與 Copilot CLI 會載入同一份 `hooks/hooks.json`（Claude �
 | 拖曳中 → 待機 | 不說（拖曳屬於待機底下的動作） | — |
 
 - 切換狀態時，正在說的暫時台詞立刻停下，自言自語重新計時。
+- 閉嘴模式（F2）下工作中、拖曳中、從其他狀態回到待機都不說，見 §3.7。
 
 #### 3.1.1 顯示是哪個資料夾的對話
 
@@ -230,6 +232,7 @@ VS Code Copilot 與 Copilot CLI 會載入同一份 `hooks/hooks.json`（Claude �
 - 兩句之間至少隔 20 秒（進入狀態那一刻也算一句）。
 - 台詞取 `chatter.<狀態>`，暫時 4 秒；待機時另外隨機做 `jumping` / `waving` / `review` 其中一個動作 5 秒。
 - 不說的時候：拖曳中、特殊泡泡顯示中（含更新提醒）。
+- **閉嘴模式**（F2，§3.7）：照常擲骰與計時，待機的小動作照做，**只是不冒泡泡**。
 
 ### 3.3 互動
 
@@ -240,6 +243,7 @@ VS Code Copilot 與 Copilot CLI 會載入同一份 `hooks/hooks.json`（Claude �
 | 雙擊 | 任何狀態；會取消等待中的單擊；特殊泡泡顯示中不說 | `dblclick.<狀態>`（對話數與狀態），暫時 3 秒 | 無 |
 | `[` / `]` 縮放 | 點過寵物取得焦點後；在 F1 面板輸入框打字時不算 | `zoom.changed`，特殊 1.5 秒 | 無 |
 | F1 | 點過寵物取得焦點後 | 不說；開關換外觀面板，見 §3.5 | 無 |
+| F2 | 點過寵物取得焦點後 | 不說；開關閉嘴模式，見 §3.7 | 無 |
 | F3 | 點過寵物取得焦點後 | 打開說 `minis.on`、關閉說 `minis.off`（隨機一句），暫時 3 秒；特殊泡泡顯示中不說；見 §3.6 | 無 |
 | F4 | 點過寵物取得焦點後 | 不說；開關快捷鍵說明，見 §3.5 | 無 |
 | Esc | 點過寵物取得焦點後；輸入法選字中不算 | 不說；其他面板開著時關閉它，否則開關離開面板，見 §3.5 | 無 |
@@ -269,6 +273,7 @@ VS Code Copilot 與 Copilot CLI 會載入同一份 `hooks/hooks.json`（Claude �
 - **一次只開一個**：開著一個時按另一個面板的鍵，直接換成那一個。
 - **Esc**：F1 / F4 面板開著時按 Esc 是關閉它（不會接著開離開面板）；沒有面板時打開離開面板；離開面板開著時再按關閉。
 - **位置**：放在泡泡的位置（寵物上方；靠近螢幕頂端時在下方），外框與泡泡相同。面板開著時泡泡先藏起來，關閉後照常顯示。
+- **視窗大小**：面板比預留空間大時視窗跟著長大（寵物位置不動）。macOS 關閉面板時縮回原本大小，泡泡方向跟著重新判斷；Windows 不縮回（縮放視窗時 WebView2 會晚一兩幀重繪，寵物會閃一下）。
 - 面板算在可點範圍內（§4.1），但在面板上按不會拖曳、也不觸發單擊 / 雙擊。
 - 實作：前端 `togglePanel('skin' | 'help' | 'quit')`（`src/webview.rs`，`body` 的 `data-panel` 決定顯示哪個）。
 
@@ -304,6 +309,26 @@ VS Code Copilot 與 Copilot CLI 會載入同一份 `hooks/hooks.json`（Claude �
 - 不記住開關：重新啟動後是關的。
 - 實作：`src/webview.rs` `MINIS_JS`（`toggleMinis`、`setMinisFollow` 由 `enterMode` 呼叫、`minisAction` 由 `playAction` 呼叫；`body.minis`、`#minis` 裡三個 canvas）。
 
+### 3.7 閉嘴模式（F2）
+
+- **F2** 開關（所有平台），點過寵物取得焦點後可用。**切換時不說話**。預設關；狀態**會記住**（`<資料夾>/data/quiet`，`1` = 開，沒有檔案 = 關），重開沿用。
+- 原則：只說需要使用者操作或通知的內容，以及使用者主動操作的回應。
+
+| 台詞 | 閉嘴模式 |
+|------|---------|
+| 等待確認、工具出錯、嚴重錯誤的持久台詞（含資料夾名稱） | 說 |
+| 完成 `done`（工作中 → 待機） | 說 |
+| 更新提醒、外觀提示（下載、切換、失敗） | 說 |
+| 單擊、雙擊、縮放提示、打招呼 / 告別 | 說 |
+| 工作中的持久台詞 `state_bubble.running` | **不說** |
+| 拖曳台詞 `chatter.dragging` | **不說** |
+| 自言自語（§3.2） | **不說**（小動作照做） |
+| 從其他狀態回到待機的 `chatter.idle` | **不說** |
+| F3 小寵物登場 / 退場 `minis.on` / `minis.off` | **不說** |
+
+- 在工作中或拖曳中切換：持久台詞立刻收起 / 顯示（`speech.setBase`，不打斷正在顯示的特殊與暫時台詞，它們結束後才換）。
+- 實作：前端 `window.__quiet`、`toggleQuiet`、`modeBase`（`src/webview.rs` `CONTROLLER_JS`），主程式 `load_quiet` / `save_quiet`（`src/daemon.rs`）。
+
 ## 4. 拖曳
 
 - **進入**：在可點範圍（§4.1，寵物方框與顯示中的泡泡）按住超過 150ms，或一開始移動，就進入拖曳（比 150ms 短就放開算單擊）。
@@ -315,16 +340,32 @@ VS Code Copilot 與 Copilot CLI 會載入同一份 `hooks/hooks.json`（Claude �
   - 非待機時：可以移動，但保留原本狀態的動畫與台詞；**轉回待機時若仍按著，直接接上拖曳**。
 - **放開**：拖曳動作**完整播完這一輪**才回待機，回待機不說話；拖曳台詞隨之淡出。
 - Claude 狀態在拖曳中改變（例如開始工作）：直接切到新狀態，拖曳結束。
-- macOS 不走這段拖曳邏輯。
+- **兩個平台走同一套拖曳**（前端 `mousedown` / `mousemove` → IPC `move` → 原生端 `set_outer_position`；放開送 `savePos` 記住位置）。
+  - macOS 不用系統的「拖曳視窗背景」（`setMovableByWindowBackground` 關掉）：系統拖曳會把視窗頂端擋在選單列下方，寵物拉不到螢幕上方。改由程式設定位置，並把視窗的 `constrainFrameRect:toScreen:` 換成原樣回傳（`mac_disable_frame_constraint`；AppKit 程式設定位置時也會呼叫它，預設只限制頂端、不限制底部），上下都能拖出螢幕邊緣。
+  - macOS 視窗沒焦點時第一下點擊預設只用來取得焦點、不傳進網頁（要點兩次才能拖）→ WebView 設 `with_accept_first_mouse(true)`，第一下就能拖曳 / 單擊。
+  - macOS 的位移要乘上縮放比例（前端是 CSS 像素 = 點，Retina 一點 = 2 實體像素），否則寵物只跟到滑鼠一半距離。Windows 照原本直接使用。
+  - macOS 移動 / 改變視窗大小一律**當下同步設定**（`src/daemon.rs` `set_window_pos`、`mac_set_frame`，直接呼叫 `setFrame:display:`）：tao 的 `set_outer_position` / `set_inner_size` 在 macOS 是排進佇列稍後才執行，接連拖曳或開泡泡 / F1、F4 面板時會讀到舊位置，寵物上下飄移。Windows 照原本用 tao。
+  - macOS 讀視窗大小用外框（`outer_size`，`src/daemon.rs` `content_rect`）：tao 的 `inner_size` 讀的是被 wry WebView 取代掉的 view，永遠是初始大小，用它計算會讓寵物每次改大小就往旁邊跑、F1～F4 面板被裁切。
 
-## 4.1 可點範圍（Windows）
+- **出現時不搶焦點**（兩個平台）：寵物出現時不會搶走正在操作的視窗焦點，點過寵物才取得焦點（之後快捷鍵可用）。
+  - Windows：視窗先隱藏、以不啟用方式顯示（`WS_EX_NOACTIVATE`），WebView2 建立時也不取得焦點。
+  - macOS：啟動時不把程式拉到前景（`set_activate_ignoring_other_apps(false)`），視窗用 `orderFrontRegardless` 顯示。
+
+## 4.1 可點範圍
 
 - 視窗只保留寵物矩形（`.pet`，192×208 比例、含縮放）、F3 小寵物（開著時，§3.6）與**顯示中的泡泡**（含尾巴，外擴 9px）；預留給泡泡的其餘透明空間一律穿透，點到底下的視窗。
 - **可拖曳區 = 可點區 = 視窗形狀**：擋住滑鼠的地方都能拖曳、單擊、雙擊，不會有「擋住但沒反應」的地方。泡泡顯示時，按在泡泡上也等於按在寵物上（前端 `inHitArea` 用同一份矩形判斷）。
 - 做法：前端 `reportHitRects`（`CONTROLLER_JS`）回報矩形（`hitRects`，視窗內 CSS 像素；變動才送，用 ResizeObserver 加每 100ms 檢查），原生端用 `SetWindowRgn` 把視窗裁成這些矩形（`src/daemon.rs` `set_hit_region`）。
 - 視窗因泡泡或縮放改變大小時，先還原成整個視窗，等前端重新回報，避免寵物被舊形狀裁到。
 - 限制：看得到的地方一定會擋滑鼠。不能用 `WS_EX_LAYERED | WS_EX_TRANSPARENT` 做「看得到但穿透」：這個視窗是 NOREDIRECTIONBITMAP（透明背景需要，拿掉會變白底），變成 layered 後畫面會停住、寵物消失（建立時就設或中途設都一樣）。
-- 還沒收到矩形（剛啟動）時整個視窗可點。macOS 不處理。
+- 還沒收到矩形（剛啟動）時整個視窗可點。
+
+**macOS**（與 Windows 不同）：
+
+- 可點範圍 = 寵物方框 + F3 小寵物 + 面板，**泡泡不算**：泡泡照常顯示，但滑鼠穿透到底下的視窗，按在泡泡上不會拖曳、單擊、雙擊。
+- 做法：視窗照常整個畫出來；主程式每 50ms 看滑鼠位置（`NSEvent mouseLocation`），在前端回報的矩形外就 `setIgnoresMouseEvents: YES`（`src/daemon.rs` `mac_update_mouse_passthrough`）。**按著滑鼠鍵時不切換**（拖曳中游標可能跑出範圍）。
+- 前端 `reportHitRects` 在 macOS 不加泡泡；WebKit 的 `getBoundingClientRect` 在 `body` 有 `zoom` 時可能回傳未乘 zoom 的值，用 100px 探針（`hitScale`）換算成視窗內 CSS 像素。
+- Windows 做不到「看得到但穿透」（見上方限制），所以 Windows 的泡泡仍算在可點範圍內。
 
 ## 5. 更新提醒
 
@@ -395,6 +436,9 @@ VS Code Copilot 與 Copilot CLI 會載入同一份 `hooks/hooks.json`（Claude �
 
 | 日期 | 變更 |
 |------|------|
+| 2026-11-30 | 寵物出現時不搶焦點（macOS）：啟動時不把程式拉到前景（`set_activate_ignoring_other_apps(false)`），視窗用 `orderFrontRegardless` 顯示（不用 tao 會取得焦點的 `set_visible(true)`）；點過寵物才取得焦點。Windows 不變 |
+| 2026-11-30 | 新增 §3.7 F2 閉嘴模式（所有平台，預設關、記住設定；只留需要使用者操作或通知的台詞，加上單擊、雙擊、縮放、打招呼 / 告別；切換時不說話）；新增 `help.keys.F2`。§4.1 macOS 可點範圍改為寵物 + 小寵物 + 面板（泡泡穿透），用 `setIgnoresMouseEvents` 依滑鼠位置切換；Windows 不變 |
+| 2026-11-30 | §4 macOS 改走與 Windows 相同的前端拖曳（不再用系統拖曳）：可拖到選單列上方、拖曳中有動畫與台詞、放開會記住位置；位移依縮放比例換算；macOS 視窗位置 / 大小改為同步設定，修正開泡泡或 F1 / F4 面板時寵物上下飄移；macOS 取消視窗頂端限制（`constrainFrameRect:toScreen:`），往上也能拖出螢幕；macOS 沒焦點時第一下點擊就能拖曳（`accept_first_mouse`）；macOS 讀視窗大小改用外框（tao 的 `inner_size` 永遠是初始大小，造成寵物位移與 F1～F4 面板被裁切）；macOS 關閉面板時視窗縮回原本大小（§3.5） |
 | 2026-11-19 | §3.5 F4 快捷鍵說明面板右上角顯示版本號 |
 | 2026-11-18 | macOS：補上「agent 程式關掉就結束對話 / 離開」偵測（原本只有 Windows）；F1 面板的 Petdex 按鈕改用 `open` 開瀏覽器；macOS 執行檔改為 universal（支援 Intel Mac） |
 | 2026-11-18 | §3.6 F3 打開 / 關閉小寵物時說一句登場 / 退場台詞（暫時 3 秒）；新增 `minis.on` / `minis.off` |

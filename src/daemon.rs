@@ -38,6 +38,12 @@ pub enum UiCommand {
     Greeting,
     Goodbye,
     Quit,
+    /// macOS：定時檢查滑鼠是否在可點範圍內，切換視窗的滑鼠穿透（docs/BEHAVIOR.md §4.1）
+    #[cfg(target_os = "macos")]
+    MacHitTest,
+    /// 測試版限定：把寵物視窗畫面存成 PNG（`pawpeek --snapshot <路徑>`）
+    #[cfg(all(debug_assertions, target_os = "macos"))]
+    Snapshot(String),
 }
 
 fn state_name(s: LightState) -> &'static str {
@@ -106,6 +112,10 @@ pub fn run_daemon(port: u16) -> Result<(), String> {
             "reload_skin" => UiCommand::ReloadSkin,
             // 手動離開：下次新 session 開始才會再出現
             "quit" => { mark_manual_quit(); UiCommand::Quit }
+            // 測試版限定：`pawpeek --js <程式碼>` 在寵物頁執行 JS（實測面板 / 泡泡用，見 PLUGIN.md）
+            c if cfg!(debug_assertions) && c.starts_with("js:") => UiCommand::PetJs(c[3..].to_string()),
+            #[cfg(all(debug_assertions, target_os = "macos"))]
+            c if c.starts_with("snapshot:") => UiCommand::Snapshot(c[9..].to_string()),
             _ => return,
         };
         if let Ok(p) = proxy_cmd.lock() { let _ = p.send_event(ui); }
@@ -191,14 +201,16 @@ pub fn run_daemon(port: u16) -> Result<(), String> {
                 Some((x, y)) if on_any_monitor(&window, x + sw / 2, y + sh / 2) => (x, y),
                 _ => home_spot_for(&window, active, (sw, sh)),
             };
-            window.set_outer_position(tao::dpi::PhysicalPosition::new(x, y));
+            set_window_pos(&window, x, y);
             if window.scale_factor() == sf { break; }
         }
     }
 
     #[cfg(target_os = "macos")]
     { use tao::platform::macos::EventLoopExtMacOS;
-      event_loop.set_activation_policy(tao::platform::macos::ActivationPolicy::Accessory); }
+      event_loop.set_activation_policy(tao::platform::macos::ActivationPolicy::Accessory);
+      // 啟動時不要把程式拉到前景（tao 預設會 activateIgnoringOtherApps(true)，搶走正在操作的視窗焦點）
+      event_loop.set_activate_ignoring_other_apps(false); }
 
     // Wrap window for sharing with IPC handler (Petdex-style direct drag)
     let win_arc = Arc::new(Mutex::new(window));
@@ -212,7 +224,7 @@ pub fn run_daemon(port: u16) -> Result<(), String> {
     let (sheet, startup_bubble, pending_download) = load_skin_from_env(&msgs);
     let saved_scale: f64 = std::fs::read_to_string(data_dir().join("pet-scale"))
         .ok().and_then(|s| s.trim().parse().ok()).unwrap_or(1.0);
-    let html = crate::webview::build_page(&msgs.to_js(), saved_scale);
+    let html = crate::webview::build_page(&msgs.to_js(), saved_scale, load_quiet());
 
     // Custom protocol: / 返回 HTML，/sprite 返回精灵图
     let html_bytes: Vec<u8> = html.into_bytes();
@@ -226,6 +238,11 @@ pub fn run_daemon(port: u16) -> Result<(), String> {
     let state_ipc = Arc::clone(&state);
     // 泡泡展開狀態：(沒有泡泡時的視窗大小（實體像素）, 泡泡是否在寵物下方)
     let frame_state: std::cell::Cell<Option<((i32, i32), bool)>> = std::cell::Cell::new(None);
+    // macOS 可點範圍（視窗內 CSS 像素 = 點）；還沒收到前端回報時是 None（整個視窗可點）
+    #[cfg(target_os = "macos")]
+    let mac_hit: Arc<Mutex<Option<Vec<[f64; 4]>>>> = Arc::new(Mutex::new(None));
+    #[cfg(target_os = "macos")]
+    let mac_hit_ipc = Arc::clone(&mac_hit);
 
     let webview_builder = WebViewBuilder::new();
     // 關閉瀏覽器快捷鍵（F5 / Ctrl+R 重新整理、Ctrl+F 尋找、Ctrl+P 列印等），複製貼上不受影響
@@ -234,6 +251,9 @@ pub fn run_daemon(port: u16) -> Result<(), String> {
         use wry::WebViewBuilderExtWindows;
         webview_builder.with_browser_accelerator_keys(false)
     };
+    // macOS：視窗沒焦點時，第一下點擊預設只用來取得焦點、不會傳進網頁（要點兩次才能拖曳 / 單擊）→ 第一下就傳進去
+    #[cfg(target_os = "macos")]
+    let webview_builder = webview_builder.with_accept_first_mouse(true);
     let webview = webview_builder
         .with_transparent(true)
         // 預設會在建立後把鍵盤焦點移進 WebView2，連帶把視窗帶到前景
@@ -287,7 +307,7 @@ pub fn run_daemon(port: u16) -> Result<(), String> {
                                 let (bx, by) = crate::bubble::base_origin(content_rect(&w), base, below);
                                 let (tx, ty) = home_spot_for(&w, active, base);
                                 let out = w.outer_position().unwrap_or_default();
-                                w.set_outer_position(tao::dpi::PhysicalPosition::new(out.x + tx - bx, out.y + ty - by));
+                                set_window_pos(&w, out.x + tx - bx, out.y + ty - by);
                                 let (ox, oy) = frame_offset(&w);
                                 save_position(tx - ox, ty - oy);
                                 let nsf = w.scale_factor();
@@ -331,6 +351,13 @@ pub fn run_daemon(port: u16) -> Result<(), String> {
                     mark_manual_quit();
                     let _ = proxy_ipc.send_event(UiCommand::Quit);
                 }
+                if v.get("type").and_then(|t| t.as_str()) == Some("saveQuiet") {
+                    save_quiet(v.get("on").and_then(|b| b.as_bool()).unwrap_or(false));
+                }
+                #[cfg(target_os = "macos")]
+                if v.get("type").and_then(|t| t.as_str()) == Some("hitRects") {
+                    if let Ok(mut h) = mac_hit_ipc.lock() { *h = Some(parse_hit_rects(&v)); }
+                }
                 if v.get("type").and_then(|t| t.as_str()) == Some("saveScale") {
                     if let Some(s) = v.get("scale").and_then(|s| s.as_f64()) {
                         save_scale(s.clamp(0.5, 1.5) as f32);
@@ -357,9 +384,17 @@ pub fn run_daemon(port: u16) -> Result<(), String> {
                         // 視窗大小 / 位置改變後舊的形狀會錯位：先還原整個視窗，再請前端重新回報
                         #[cfg(target_os = "windows")]
                         set_hit_region(&win, &[]);
-                        let _ = win.set_inner_size(tao::dpi::PhysicalSize::new(f.rect.w as u32, f.rect.h as u32));
-                        win.set_outer_position(tao::dpi::PhysicalPosition::new(f.rect.x - ox, f.rect.y - oy));
+                        #[cfg(not(target_os = "macos"))]
+                        {
+                            let _ = win.set_inner_size(tao::dpi::PhysicalSize::new(f.rect.w as u32, f.rect.h as u32));
+                            win.set_outer_position(tao::dpi::PhysicalPosition::new(f.rect.x - ox, f.rect.y - oy));
+                        }
+                        // macOS：大小與位置一次同步設定（tao 的是非同步，下一則訊息會讀到舊位置而飄移）
+                        #[cfg(target_os = "macos")]
+                        mac_set_frame(&win, f.rect.x - ox, f.rect.y - oy, f.rect.w as u32, f.rect.h as u32);
                         let _ = proxy_ipc.send_event(UiCommand::PetJs("window.__lastHit='';".into()));
+                        debug_note(&format!("resize 要求 {}x{} base {}x{} → 視窗 {:?} below={} 頂端={} 實際 {:?}",
+                            px(w), px(h), px(bw), px(bh), f.rect, f.below, screen_top, content_rect(&win)));
                     }
                 }
                 #[cfg(target_os = "windows")]
@@ -375,8 +410,14 @@ pub fn run_daemon(port: u16) -> Result<(), String> {
                     let dx = v.get("dx").and_then(|d| d.as_i64()).unwrap_or(0) as i32;
                     let dy = v.get("dy").and_then(|d| d.as_i64()).unwrap_or(0) as i32;
                     if let Ok(w) = drag_win.lock() {
+                        // macOS：前端送的是 CSS 像素（= 點），要換成實體像素（Retina 為 2 倍）才會跟上滑鼠
+                        #[cfg(target_os = "macos")]
+                        let (dx, dy) = {
+                            let sf = w.scale_factor();
+                            ((dx as f64 * sf).round() as i32, (dy as f64 * sf).round() as i32)
+                        };
                         let pos = w.outer_position().unwrap_or_default();
-                        w.set_outer_position(tao::dpi::PhysicalPosition::new(pos.x + dx, pos.y + dy));
+                        set_window_pos(&w, pos.x + dx, pos.y + dy);
                     }
                 }
             }
@@ -396,7 +437,11 @@ pub fn run_daemon(port: u16) -> Result<(), String> {
         let win: &objc::runtime::Object = &*(ns as *const objc::runtime::Object);
         let _: () = objc::msg_send![win, setOpaque: false];
         let _: () = objc::msg_send![win, setAcceptsMouseMovedEvents: true];
-        let _: () = objc::msg_send![win, setMovableByWindowBackground: true];
+        // 不用系統拖曳：會被擋在選單列下方。改走前端拖曳（IPC move），見 docs/BEHAVIOR.md §4
+        let _: () = objc::msg_send![win, setMovableByWindowBackground: false];
+        // 程式設定位置時 AppKit 也會呼叫 constrainFrameRect:toScreen:，把視窗頂端限制在選單列下方
+        // （底部不限制，所以往下拖得出去、往上拖不出去）→ 覆寫成原樣回傳，上下都不限制
+        mac_disable_frame_constraint(win);
         let c: *mut objc::runtime::Object = objc::msg_send![objc::class!(NSColor), clearColor];
         let _: () = objc::msg_send![win, setBackgroundColor: c];
         let cv: *mut objc::runtime::Object = objc::msg_send![win, contentView];
@@ -416,7 +461,19 @@ pub fn run_daemon(port: u16) -> Result<(), String> {
       }}
     }
 
+    // 顯示視窗。macOS：tao 的 set_visible(true) 是 makeKeyAndOrderFront（會取得焦點），
+    // 改用 orderFrontRegardless：只放到最上層、不搶焦點；點寵物時才取得焦點（之後快捷鍵可用）
+    #[cfg(not(target_os = "macos"))]
     { let w = window.lock().unwrap(); w.set_visible(true); }
+    #[cfg(target_os = "macos")]
+    { use tao::platform::macos::WindowExtMacOS;
+      let w = window.lock().unwrap();
+      let ns: *mut std::ffi::c_void = w.ns_window();
+      if ns.is_null() { w.set_visible(true); } else { unsafe {
+        let win: &objc::runtime::Object = &*(ns as *const objc::runtime::Object);
+        let _: () = objc::msg_send![win, orderFrontRegardless];
+      }}
+    }
     // 啟動時用 WS_EX_NOACTIVATE 避免搶焦點；顯示後拿掉，之後點桌寵就照系統預設取得焦點
     #[cfg(target_os = "windows")]
     {
@@ -511,6 +568,15 @@ pub fn run_daemon(port: u16) -> Result<(), String> {
     let webview = Some(webview);
     let msgs_ui = Arc::clone(&msgs);
     let proxy_import = proxy.clone();
+    // macOS：每 50ms 檢查一次滑鼠位置，範圍外讓滑鼠穿透到底下的視窗（Windows 用 SetWindowRgn，不需要）
+    #[cfg(target_os = "macos")]
+    {
+        let p = proxy.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            if p.send_event(UiCommand::MacHitTest).is_err() { break; }
+        });
+    }
     event_loop.run(move |event, _, control_flow| {
         // 有事件才醒來（其他執行緒的通知、視窗事件都會叫醒；輪詢執行緒每秒也會送一次狀態）
         *control_flow = ControlFlow::Wait;
@@ -632,6 +698,13 @@ pub fn run_daemon(port: u16) -> Result<(), String> {
                     }
                 }
                 UiCommand::Quit => *control_flow = ControlFlow::Exit,
+                #[cfg(all(debug_assertions, target_os = "macos"))]
+                UiCommand::Snapshot(path) => { if let Some(ref wv) = webview { snapshot_webview(wv, &path); } }
+                #[cfg(target_os = "macos")]
+                UiCommand::MacHitTest => {
+                    let rects = mac_hit.lock().map(|h| h.clone()).unwrap_or(None);
+                    if let Ok(w) = window.lock() { mac_update_mouse_passthrough(&w, rects.as_deref()); }
+                }
             },
             Event::WindowEvent { event: tao::event::WindowEvent::CloseRequested, .. } => *control_flow = ControlFlow::Exit,
             // 視窗被直接銷毀（未經 CloseRequested）也結束程式
@@ -1065,8 +1138,141 @@ fn on_any_monitor(w: &tao::window::Window, x: i32, y: i32) -> bool {
 /// 內容區在螢幕上的位置與大小（實體像素）
 fn content_rect(w: &tao::window::Window) -> crate::bubble::Rect {
     let pos = w.inner_position().or_else(|_| w.outer_position()).unwrap_or_default();
+    // macOS：tao 的 inner_size 讀的是它自己的 view，被 wry 的 WebView 取代後不再跟著視窗變大小（永遠是初始大小），
+    // 用它算位置會讓寵物每次改大小就往旁邊跑、面板被裁切。視窗無邊框，外框大小 = 內容區大小
+    #[cfg(target_os = "macos")]
+    let size = w.outer_size();
+    #[cfg(not(target_os = "macos"))]
     let size = w.inner_size();
     crate::bubble::Rect { x: pos.x, y: pos.y, w: size.width as i32, h: size.height as i32 }
+}
+
+/// 移動視窗外框左上角到 (x, y)（實體像素）。
+/// Windows / 其他平台：照原本用 tao 的 `set_outer_position`。
+/// macOS：tao 的 `set_outer_position` / `set_inner_size` 是排進主執行緒佇列「稍後」才執行，
+/// 但 `outer_position` 等讀取是立即的 → 拖曳、泡泡 / 面板改大小接連發生時會讀到舊位置，寵物上下飄移。
+/// 所以 macOS 改成當下同步設定。
+fn set_window_pos(w: &tao::window::Window, x: i32, y: i32) {
+    #[cfg(target_os = "macos")]
+    { let s = w.outer_size(); mac_set_frame(w, x, y, s.width, s.height); }
+    #[cfg(not(target_os = "macos"))]
+    w.set_outer_position(tao::dpi::PhysicalPosition::new(x, y));
+}
+
+/// macOS：同步設定視窗外框（實體像素，左上為原點）。座標換算與 tao 相同（以主螢幕高度翻轉 y、除以視窗縮放比例）。
+/// 視窗無邊框（decorations: false），外框 = 內容區。
+#[cfg(target_os = "macos")]
+fn mac_set_frame(w: &tao::window::Window, x: i32, y: i32, width: u32, height: u32) {
+    use tao::platform::macos::WindowExtMacOS;
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct CgRect { x: f64, y: f64, w: f64, h: f64 } // = NSRect {{origin}, {size}}（64 位元為 double）
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGMainDisplayID() -> u32;
+        fn CGDisplayPixelsHigh(display: u32) -> usize;
+    }
+    let ns: *mut std::ffi::c_void = w.ns_window();
+    if ns.is_null() { return; }
+    let sf = w.scale_factor();
+    let (lx, ly, lw, lh) = (x as f64 / sf, y as f64 / sf, width as f64 / sf, height as f64 / sf);
+    let main_h = unsafe { CGDisplayPixelsHigh(CGMainDisplayID()) } as f64;
+    let rect = CgRect { x: lx, y: main_h - (ly + lh), w: lw, h: lh };
+    unsafe {
+        let win: &objc::runtime::Object = &*(ns as *const objc::runtime::Object);
+        let _: () = objc::msg_send![win, setFrame: rect display: true];
+    }
+}
+
+/// macOS：把寵物視窗類別的 `constrainFrameRect:toScreen:` 換成「原樣回傳」，視窗可以移到選單列上方 / 螢幕外。
+/// 換的是 tao 的視窗類別（這個程式只有寵物一個 tao 視窗；系統對話框是別的類別，不受影響）。
+#[cfg(target_os = "macos")]
+unsafe fn mac_disable_frame_constraint(win: &objc::runtime::Object) {
+    use objc::runtime::{Class, Imp, Object, Sel};
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct CgRect { x: f64, y: f64, w: f64, h: f64 }
+    extern "C" fn keep_frame(_this: &Object, _sel: Sel, frame: CgRect, _screen: *mut Object) -> CgRect { frame }
+    extern "C" {
+        fn class_replaceMethod(cls: *const Class, name: Sel, imp: Imp, types: *const std::os::raw::c_char) -> Option<Imp>;
+    }
+    let cls = objc::runtime::object_getClass(win as *const Object);
+    if cls.is_null() { return; }
+    let imp: Imp = std::mem::transmute(keep_frame as extern "C" fn(&Object, Sel, CgRect, *mut Object) -> CgRect);
+    let types = b"{CGRect={CGPoint=dd}{CGSize=dd}}@:{CGRect={CGPoint=dd}{CGSize=dd}}@\0";
+    class_replaceMethod(cls, objc::sel!(constrainFrameRect:toScreen:), imp, types.as_ptr() as *const _);
+}
+
+/// 測試版限定：用 WKWebView 的 takeSnapshot 把寵物視窗畫面存成 PNG（透明背景保留 alpha）。
+/// 只截自己的視窗內容，不需要螢幕錄製權限。結果寫進 pet-debug.log
+#[cfg(all(debug_assertions, target_os = "macos"))]
+fn snapshot_webview(wv: &wry::WebView, path: &str) {
+    use objc::runtime::{Object, BOOL, YES};
+    use std::ffi::c_void;
+    use wry::WebViewExtMacOS;
+    let web = wv.webview();
+    let web_ptr = &*web as *const _ as *mut Object;
+    let path = path.to_string();
+    let block = block2::RcBlock::new(move |image: *mut c_void, _err: *mut c_void| unsafe {
+        if image.is_null() { debug_note(&format!("snapshot 失敗：{path}")); return; }
+        let img = image as *mut Object;
+        let tiff: *mut Object = objc::msg_send![img, TIFFRepresentation];
+        let rep: *mut Object = objc::msg_send![objc::class!(NSBitmapImageRep), imageRepWithData: tiff];
+        let props: *mut Object = objc::msg_send![objc::class!(NSDictionary), dictionary];
+        let png: *mut Object = objc::msg_send![rep, representationUsingType: 4usize properties: props]; // NSBitmapImageFileTypePNG
+        let c = std::ffi::CString::new(path.as_str()).unwrap_or_default();
+        let ns_path: *mut Object = objc::msg_send![objc::class!(NSString), stringWithUTF8String: c.as_ptr()];
+        let ok: BOOL = if png.is_null() { objc::runtime::NO } else { objc::msg_send![png, writeToFile: ns_path atomically: true] };
+        debug_note(&format!("snapshot {}：{path}", if ok == YES { "完成" } else { "存檔失敗" }));
+    });
+    unsafe {
+        let nil: *mut Object = std::ptr::null_mut();
+        let _: () = objc::msg_send![web_ptr, takeSnapshotWithConfiguration: nil completionHandler: &*block as *const _ as *const c_void];
+    }
+}
+
+/// 前端 `hitRects` 訊息的矩形清單（[x, y, w, h]，視窗內 CSS 像素）
+#[cfg(target_os = "macos")]
+fn parse_hit_rects(v: &serde_json::Value) -> Vec<[f64; 4]> {
+    v.get("rects").and_then(|r| r.as_array()).map(|a| a.iter().filter_map(|r| {
+        let r = r.as_array()?;
+        let n = |i: usize| r.get(i).and_then(|x| x.as_f64());
+        Some([n(0)?, n(1)?, n(2)?, n(3)?])
+    }).collect()).unwrap_or_default()
+}
+
+/// macOS：滑鼠在可點範圍（寵物、F3 小寵物、面板）外就讓視窗忽略滑鼠（照常顯示、點擊穿透到底下的視窗）。
+/// 按著滑鼠鍵時不切換（拖曳中游標可能跑出範圍）。`rects` 為 None（還沒收到前端回報）時整個視窗可點。
+#[cfg(target_os = "macos")]
+fn mac_update_mouse_passthrough(w: &tao::window::Window, rects: Option<&[[f64; 4]]>) {
+    use tao::platform::macos::WindowExtMacOS;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static IGNORING: AtomicBool = AtomicBool::new(false);
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct CgPoint { x: f64, y: f64 }
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct CgRect { x: f64, y: f64, w: f64, h: f64 }
+    let ns: *mut std::ffi::c_void = w.ns_window();
+    if ns.is_null() { return; }
+    unsafe {
+        let win: &objc::runtime::Object = &*(ns as *const objc::runtime::Object);
+        let pressed: usize = objc::msg_send![objc::class!(NSEvent), pressedMouseButtons];
+        if pressed != 0 { return; }
+        // 都是 Cocoa 螢幕座標（點，左下為原點）→ 換成視窗內左上為原點
+        let m: CgPoint = objc::msg_send![objc::class!(NSEvent), mouseLocation];
+        let f: CgRect = objc::msg_send![win, frame];
+        let (lx, ly) = (m.x - f.x, f.y + f.h - m.y);
+        let inside = match rects {
+            None => true,
+            Some(rs) => rs.iter().any(|r| lx >= r[0] && lx < r[0] + r[2] && ly >= r[1] && ly < r[1] + r[3]),
+        };
+        let ignore = !inside;
+        if IGNORING.swap(ignore, Ordering::Relaxed) != ignore {
+            let _: () = objc::msg_send![win, setIgnoresMouseEvents: ignore];
+        }
+    }
 }
 
 /// 內容區左上角相對外框左上角的位移（看不見的邊框寬度）
@@ -1086,6 +1292,17 @@ fn save_scale(s: f32) {
     let dir = data_dir();
     let _ = std::fs::create_dir_all(&dir);
     let _ = std::fs::write(dir.join("pet-scale"), s.to_string());
+}
+
+/// F2 閉嘴模式：檔案內容 "1" 代表開，沒有檔案或其他內容都是關（預設關）
+fn load_quiet() -> bool {
+    std::fs::read_to_string(data_dir().join("quiet")).map(|s| s.trim() == "1").unwrap_or(false)
+}
+
+fn save_quiet(on: bool) {
+    let dir = data_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(dir.join("quiet"), if on { "1" } else { "0" });
 }
 
 fn save_position(x: i32, y: i32) {

@@ -117,7 +117,7 @@ pub const CSS: &str = r#"
 "#;
 
 /// 泡泡邏輯。需要頁面先定義 `pet`、`stageEl`、`window.__baseSize`（{w,h} 寵物視窗邏輯大小）。
-/// 對外介面：`speech.enter(base, entry)`、`speech.say(text, ms)`、`speech.special(text, ms, untilChange)`、
+/// 對外介面：`speech.enter(base, entry)`、`speech.say(text, ms)`、`speech.special(text, ms, untilChange)`、`speech.setBase(text)`、
 /// `setBubbleSide(below)`（主程式通知泡泡改到寵物下方）、`syncWindowSize()`（縮放後重算視窗大小）
 pub const JS: &str = r#"
 (function() {
@@ -280,6 +280,12 @@ pub const JS: &str = r#"
       sp = me;
       show(text);
       if (ms) me.timer = setTimeout(function() { if (sp === me) { sp = null; settle(); } }, ms);
+    },
+    // 只換持久台詞（例如切換閉嘴模式）：不動特殊與暫時台詞，它們結束後才顯示新的持久台詞
+    setBase: function(text) {
+      base = text || '';
+      if (sp || tempTimer) return;
+      settle();
     },
     busy: function() { return !!sp; }
   };

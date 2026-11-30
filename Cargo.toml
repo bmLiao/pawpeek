@@ -18,6 +18,9 @@ pollster = "0.4"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc = "0.2"
+# 測試版 `--snapshot`（WKWebView 截圖的 completion block）。wry / tao 本來就依賴同版本；
+# 呼叫端只在 debug build 編譯，正式版不會連結進來
+block2 = "0.6"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 # 與 wry 0.50 使用的版本一致，用來監聽 WebView2 畫面程式崩潰

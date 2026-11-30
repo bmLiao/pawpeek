@@ -118,6 +118,20 @@ powershell -File tests\hook-probe\run-agent.ps1 -Out <資料夾> -Agent claude -
 - 腳本要存成帶 BOM 的 UTF-8，否則 Windows PowerShell 5.1 讀中文註解會壞掉。
 - 新複製的執行檔第一次執行會被防毒掃描（debug 版要好幾秒），可能超過 hook 逾時；腳本會先跑一次暖身。
 
+## 測試版的實測工具（debug build 限定）
+
+正式版不包含。用來在沒有螢幕錄影 / 輔助使用權限時實測面板、泡泡的位置。
+
+```sh
+./target/debug/pawpeek --js "togglePanel('help')"   # 在寵物頁執行 JS（F1 = togglePanel('skin')、F3 = toggleMinis()、Esc = togglePanel('quit')）
+./target/debug/pawpeek --js "__geom('F4開')"          # 記下視窗大小與寵物 / 泡泡 / 面板位置
+./target/debug/pawpeek --snapshot /tmp/pet.png        # macOS：把寵物視窗畫面存成 PNG（透明背景），不需要螢幕錄製權限
+```
+
+- `--snapshot` 用 WKWebView 的 `takeSnapshotWithConfiguration:` 只截寵物視窗本身，看得出面板 / 泡泡有沒有被視窗裁切，看不到與桌面、選單列的相對位置。Windows 測試版沒有這個指令。
+
+結果寫在 `<文件>/.pawpeek/pet-debug.log`：`[geom …]` 是前端量到的位置（視窗內 CSS 像素，超出 `0～視窗大小` 就是被裁切），`resize …` 是主程式計算與實際設定的視窗位置（實體像素）。
+
 ## 故障排除
 
 | 問題 | 處理 |

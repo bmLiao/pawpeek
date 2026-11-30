@@ -1,7 +1,10 @@
 /// Petdex-verbatim HTML/CSS/JS.
 /// `messages_js`：messages.json 合併後的 JSON（見 config::Messages::to_js）
-pub fn build_page(messages_js: &str, saved_scale: f64) -> String {
+/// `quiet`：F2 閉嘴模式（記住的值，預設關）
+pub fn build_page(messages_js: &str, saved_scale: f64, quiet: bool) -> String {
     // 測試版（debug build，`cargo build`）顯示不消失的 DEMO；正式版（--release）不顯示。見 docs/BEHAVIOR.md §9
+    // 測試版限定的實測工具（`__geom`，見 PLUGIN.md）；正式版不放進頁面
+    let geom_js = if cfg!(debug_assertions) { GEOM_JS } else { "" };
     let demo_label = if cfg!(debug_assertions) {
         // 外框與泡泡相同（底色、圓角、陰影），位置由 CONTROLLER_JS 放到寵物方框內的底部
         r#"<div id="demo-label" style="position:fixed;transform:translateX(-50%);box-sizing:border-box;padding:3px 12px;border-radius:999px;background:rgba(22,24,38,0.92);color:#fff;border:1px solid rgba(255,255,255,0.10);font:700 12px/1.4 'Segoe UI','Microsoft JhengHei UI',system-ui,sans-serif;letter-spacing:1px;box-shadow:0 4px 14px rgba(0,0,0,0.32),0 1px 3px rgba(0,0,0,0.2);pointer-events:none;white-space:nowrap;z-index:5">DEMO</div>"#.to_string()
@@ -202,6 +205,9 @@ window.__realState = 'idle';
 window.__stateLabel = stateLabel('idle');
 window.__sessions = 0;
 window.__savedScale = {saved_scale};
+// F2 閉嘴模式（docs/BEHAVIOR.md §3.7）；macOS：泡泡不算可點範圍（§4.1）
+window.__quiet = {quiet};
+var IS_MAC = {is_mac};
 
 // --- Bubble（泡泡與寵物同一個視窗，見 bubble.rs）---
 window.__baseSize = {{ w: 140, h: 180 }};
@@ -257,10 +263,14 @@ window.togglePanel = function(name) {{
   if (open) document.body.dataset.panel = open; else delete document.body.dataset.panel;
   if (open === 'skin') {{ skinInput.value = ''; skinInput.focus(); }} else skinInput.blur();
   dbg('面板 ' + (open || '關'));
+  // macOS：關閉面板時視窗縮回原本大小（不然高的面板（F4）讓視窗一直很大，泡泡會一直留在下方）。
+  // Windows 不縮：縮放視窗時 WebView2 會晚一兩幀重繪，寵物會錯位閃一下（bubble.rs）
+  if (IS_MAC && !open && window.resetBubbleReserve) window.resetBubbleReserve();
   window.syncWindowSize();
   reportHitRects();
 }};
 function closePanel() {{ window.togglePanel(null); }}
+{geom_js}
 skinInput.addEventListener('keydown', function(e) {{
   if (e.isComposing || e.keyCode === 229) return; // 輸入法選字中
   if (e.key !== 'Enter') return;
@@ -294,6 +304,7 @@ document.addEventListener('keydown', function(e) {{
   // 重新整理會讓寵物狀態歸零：舊版 WebView2 關不掉瀏覽器快捷鍵時在這裡擋
   if (e.key === 'F5' || ((e.ctrlKey || e.metaKey) && (e.key === 'r' || e.key === 'R'))) {{ e.preventDefault(); return; }}
   if (e.key === 'F1') {{ e.preventDefault(); window.togglePanel('skin'); return; }}
+  if (e.key === 'F2') {{ e.preventDefault(); window.toggleQuiet(); return; }}
   if (e.key === 'F3') {{ e.preventDefault(); window.toggleMinis(); return; }}
   if (e.key === 'F4') {{ e.preventDefault(); window.togglePanel('help'); return; }}
   if (e.key === 'Escape') {{
@@ -318,9 +329,9 @@ document.addEventListener('keydown', function(e) {{
 }});
 
 </script>
-</body></html>"#, messages_js=messages_js, saved_scale=saved_scale,
+</body></html>"#, messages_js=messages_js, saved_scale=saved_scale, quiet=quiet, is_mac=cfg!(target_os = "macos"),
         bubble_css=crate::bubble::CSS, bubble_js=crate::bubble::JS, controller_js=CONTROLLER_JS, minis_js=MINIS_JS, demo_label=demo_label,
-        pet_debug=cfg!(debug_assertions))
+        pet_debug=cfg!(debug_assertions), geom_js=geom_js)
 }
 
 /// F3 小寵物（docs/BEHAVIOR.md §3.6）。需要頁面先定義 `STATES`、`buildFrames`、`drawCell`、`spriteImg`、`curFrame`、`dbg`；
@@ -400,9 +411,24 @@ window.toggleMinis = function() {
     if (miniFollow) minisMainFrame(curFrame.c, curFrame.r); else minisFree();
   } else minis.forEach(miniStop);
   // 登場 / 退場說一句（暫時台詞：特殊泡泡顯示中不說）
-  speech.say(pickMsg((MSG.minis || {})[on ? 'on' : 'off']), 3000);
+  if (!window.__quiet) speech.say(pickMsg((MSG.minis || {})[on ? 'on' : 'off']), 3000); // 閉嘴模式不說
   dbg('小寵物 ' + (on ? '開 ' + miniShape : '關'));
   reportHitRects();
+};
+"#;
+
+/// 測試版：記下視窗與各元素位置（`pawpeek --js "__geom('標籤')"`，見 PLUGIN.md）
+const GEOM_JS: &str = r#"
+// 測試版：記下視窗與各元素位置（視窗內 CSS 像素），用來檢查有沒有超出視窗被裁切
+window.__geom = function(tag) {
+  if (!PET_DEBUG) return;
+  function r(el) { if (!el || !el.offsetWidth) return '-'; var b = el.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map(Math.round).join(','); }
+  var open = document.querySelectorAll('.pp-panel'); var pr = '-';
+  open.forEach(function(n) { if (n.offsetWidth) pr = n.id + ' ' + r(n); });
+  dbg('[geom ' + (tag || '') + '] 視窗 ' + window.innerWidth + 'x' + window.innerHeight + ' zoom ' + (window.__petScale || 1)
+    + ' below ' + stageEl.classList.contains('below') + ' 寵物 ' + r(pet) + ' 泡泡 ' + r(document.getElementById('pet-bubble'))
+    + ' 面板 ' + pr + ' 捲動 ' + window.scrollX + ',' + window.scrollY
+    + ' 寵物在螢幕 ' + Math.round(window.screenX + pet.getBoundingClientRect().left) + ',' + Math.round(window.screenY + pet.getBoundingClientRect().top));
 };
 "#;
 
@@ -464,16 +490,22 @@ function withFolder(text, folder) {
 // 進入狀態：自言自語重新計時、換動畫、換台詞
 //   工作中等狀態與拖曳：持久台詞，一直顯示到狀態改變
 //   待機：沒有持久台詞，進入時說一句暫時台詞（entry）
+// 持久台詞：拖曳台詞、各狀態的 state_bubble；閉嘴模式下拖曳與工作中不說（§3.7）
+function modeBase(m, folder) {
+  if (window.__quiet && (m === 'dragging' || m === 'running')) return '';
+  var base = m === 'dragging' ? pickMsg(chatterPool('dragging'))
+           : m === 'idle' ? '' : M('state_bubble', STATE_BUBBLE[m]);
+  if (FOLDER_STATES[m]) base = withFolder(base, folder);
+  return base;
+}
 function enterMode(m, entry, folder) {
+  lastFolder = folder || null;
   mode = m; modeSince = Date.now(); lastChatter = modeSince;
   dragDir = 0; dragAccX = 0; setFlip(false);
   clearTimeout(actionTimer); actionTimer = null;
   window.setMinisFollow(m !== 'idle'); // 小寵物：待機各自動，其他狀態跟主體一致（§3.6）
   play(modeAnim());
-  var base = m === 'dragging' ? pickMsg(chatterPool('dragging'))
-           : m === 'idle' ? '' : M('state_bubble', STATE_BUBBLE[m]);
-  if (FOLDER_STATES[m]) base = withFolder(base, folder);
-  speech.enter(base, entry);
+  speech.enter(modeBase(m, folder), entry);
   if (m === 'idle' && pendingUpdate) {
     var t = pendingUpdate; pendingUpdate = null;
     speech.special(t, 0, true); // 顯示到狀態改變；期間待機的自言自語暫停
@@ -488,7 +520,9 @@ window.onHookState = function(s, prev, folder) {
   // 轉回待機時仍按著寵物：直接接上拖曳
   if (s === 'idle' && dragHeld) return enterMode('dragging');
   var entry = null;
-  if (s === 'idle' && prev) entry = prev === 'running' ? withFolder(pickMsg(MSG.done), folder) : pickMsg(chatterPool('idle'));
+  // 完成（工作中 → 待機）一定說；其他回到待機的閒聊在閉嘴模式下不說
+  if (s === 'idle' && prev) entry = prev === 'running' ? withFolder(pickMsg(MSG.done), folder)
+                                  : window.__quiet ? null : pickMsg(chatterPool('idle'));
   enterMode(s, entry, folder);
 };
 
@@ -504,10 +538,20 @@ setInterval(function() {
   if (stay < 20000 || stay > 7200000 || now - lastChatter < 20000) return;
   var prob = stay < 300000 ? 0.4 : stay < 1800000 ? 0.15 : 0.05;
   if (Math.random() >= prob) return;
-  if (!speech.say(pickMsg(chatterPool(mode)), CHATTER_MS)) return;
+  // 閉嘴模式：照常擲骰、做小動作，只是不冒泡泡
+  if (!window.__quiet && !speech.say(pickMsg(chatterPool(mode)), CHATTER_MS)) return;
   lastChatter = now;
   if (mode === 'idle') playAction(IDLE_ACTIONS[Math.floor(Math.random() * IDLE_ACTIONS.length)], 5000);
 }, 10000);
+
+// F2：閉嘴模式開關（§3.7）。只留需要使用者操作或通知的台詞；切換時不說話，記住設定
+var lastFolder = null; // 目前狀態的資料夾名稱（切換閉嘴模式時重算持久台詞用）
+window.toggleQuiet = function() {
+  window.__quiet = !window.__quiet;
+  window.ipc.postMessage(JSON.stringify({type:'saveQuiet', on: window.__quiet}));
+  if (mode) speech.setBase(modeBase(mode, lastFolder)); // 正在顯示的拖曳 / 工作中台詞立即收起或顯示
+  dbg('閉嘴模式 ' + (window.__quiet ? '開' : '關'));
+};
 
 // --- 拖曳：按住超過 PRESS_MS 或開始移動就進入拖曳；比這短就放開算單擊 ---
 var PRESS_MS = 150;
@@ -543,7 +587,6 @@ function inHitArea(e) {
 document.body.addEventListener('mousedown', function(e) {
   if (e.button !== 0) return;
   if (!inHitArea(e)) return;
-  if (navigator.platform.indexOf('Mac') !== -1) return;
   mouseDown = true; wasDrag = false; skipClick = false;
   startX = e.screenX; startY = e.screenY; lastMove = 0;
   pressTimer = setTimeout(startDrag, PRESS_MS);
@@ -567,14 +610,29 @@ window.addEventListener('mouseup', function() {
   if (dragHeld) { skipClick = true; endDrag(); }
 });
 
-// --- 可點範圍：視窗形狀 = 寵物方框 + 顯示中的泡泡（看得到才畫得出來），其餘穿透到底下的視窗 ---
+// --- 可點範圍：寵物方框 + F3 小寵物 + 面板，其餘穿透到底下的視窗（docs/BEHAVIOR.md §4.1） ---
+// Windows：矩形也是視窗形狀（看得到才畫得出來），所以顯示中的泡泡也要加進去（泡泡因此也能點）。
+// macOS：視窗照常整個畫出來，由原生端依矩形切換滑鼠穿透，泡泡不算在內。
 // 同一份矩形也是可拖曳 / 可點範圍（inHitArea）
 window.__lastHit = '';
+// macOS（WebKit）的 getBoundingClientRect 在 body 有 zoom 時可能回傳未乘 zoom 的值；
+// 用固定 100px 的探針量出實際倍率，換成視窗內的 CSS 像素（與 clientX 和原生端一致）
+var hitProbe = null;
+function hitScale() {
+  if (!IS_MAC) return 1;
+  if (!hitProbe) {
+    hitProbe = document.createElement('div');
+    hitProbe.style.cssText = 'position:fixed;left:0;top:0;width:100px;height:0;visibility:hidden;pointer-events:none';
+    document.body.appendChild(hitProbe);
+  }
+  var w = hitProbe.getBoundingClientRect().width;
+  return w > 0 ? (window.__petScale || 1) * 100 / w : 1;
+}
 function reportHitRects() {
   var r = pet.getBoundingClientRect();
   var rects = [[r.left, r.top, r.width, r.height]];
   var b = document.getElementById('pet-bubble');
-  if (b && b.offsetWidth > 0) {
+  if (!IS_MAC && b && b.offsetWidth > 0) {
     var q = b.getBoundingClientRect(), P = 9; // 含尾巴與陰影
     rects.push([q.left - P, q.top - P, q.width + P * 2, q.height + P * 2]);
   }
@@ -588,7 +646,8 @@ function reportHitRects() {
     var s = sp.getBoundingClientRect(), S = 4; // 含陰影
     rects.push([s.left - S, s.top - S, s.width + S * 2, s.height + S * 2]);
   });
-  rects = rects.map(function(a) { return a.map(function(n) { return Math.round(n); }); });
+  var k = hitScale();
+  rects = rects.map(function(a) { return a.map(function(n) { return Math.round(n * k); }); });
   window.__hitRects = rects;
   var s = JSON.stringify(rects);
   if (s === window.__lastHit) return;
