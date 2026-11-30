@@ -133,6 +133,11 @@ pub fn run_daemon(port: u16) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     { use tao::platform::windows::WindowBuilderExtWindows;
       window_builder = window_builder.with_skip_taskbar(true).with_no_redirection_bitmap(true); }
+    // macOS：關掉系統視窗陰影。透明視窗的系統陰影依當下不透明像素描輪廓並快取，
+    // 泡泡出現 / 消失 / 改大小後不會重算，殘留成泡泡外的一圈外框；泡泡與面板自己有 CSS 陰影。
+    #[cfg(target_os = "macos")]
+    { use tao::platform::macos::WindowBuilderExtMacOS;
+      window_builder = window_builder.with_has_shadow(false); }
     let window = window_builder.build(&event_loop).expect("window");
 
     // Windows: 强制移除所有边框/标题栏样式，解决 Windows 11 顶部白线

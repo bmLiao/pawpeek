@@ -194,6 +194,7 @@ VS Code Copilot 與 Copilot CLI 會載入同一份 `hooks/hooks.json`（Claude �
 - 換句話：舊泡泡先淡出（200ms），再淡入新泡泡打字。
 - 消失：淡出（200ms）。
 - 回到持久台詞（暫時台詞結束後）：直接顯示完整文字，不重打。
+- 陰影只用泡泡 / 面板自己的 CSS 陰影。macOS 關閉系統視窗陰影（透明視窗的系統陰影會快取舊輪廓，在泡泡外殘留一圈外框）；Windows 無此問題、不變。
 
 ## 3. 說話條件
 
@@ -440,6 +441,7 @@ VS Code Copilot 與 Copilot CLI 會載入同一份 `hooks/hooks.json`（Claude �
 | 日期 | 變更 |
 |------|------|
 | 2026-11-30 | 寵物出現時不搶焦點（macOS）：啟動時不把程式拉到前景（`set_activate_ignoring_other_apps(false)`），視窗用 `orderFrontRegardless` 顯示（不用 tao 會取得焦點的 `set_visible(true)`）；點過寵物才取得焦點。Windows 不變 |
+| 2026-11-30 | §2.1 修正 macOS 泡泡外偶爾多一圈外框：關閉系統視窗陰影（Windows 不變） |
 | 2026-11-30 | 新增 §3.7 F2 閉嘴模式（所有平台，預設關、記住設定；只留需要使用者操作或通知的台詞，加上單擊、雙擊、縮放、打招呼 / 告別；切換時不說話）；新增 `help.keys.F2`。§4.1 macOS 可點範圍改為寵物 + 小寵物 + 面板（泡泡穿透），用 `setIgnoresMouseEvents` 依滑鼠位置切換；Windows 不變 |
 | 2026-11-30 | §4 macOS 改走與 Windows 相同的前端拖曳（不再用系統拖曳）：可拖到選單列上方、拖曳中有動畫與台詞、放開會記住位置；位移依縮放比例換算；macOS 視窗位置 / 大小改為同步設定，修正開泡泡或 F1 / F4 面板時寵物上下飄移；macOS 取消視窗頂端限制（`constrainFrameRect:toScreen:`），往上也能拖出螢幕；macOS 沒焦點時第一下點擊就能拖曳（`accept_first_mouse`）；macOS 讀視窗大小改用外框（tao 的 `inner_size` 永遠是初始大小，造成寵物位移與 F1～F4 面板被裁切）；macOS 關閉面板時視窗縮回原本大小（§3.5） |
 | 2026-11-26 | §1.3 每列格數改成依外觀圖自動偵測（最多 8 格），表中格數只是偵測不到時的預設 |
