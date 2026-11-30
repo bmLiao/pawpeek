@@ -107,9 +107,43 @@ function pickMsg(arr) {{
 function fmt(s, vars) {{
   return String(s || '').replace(/\{{(\w+)\}}/g, function(m, k) {{ return (vars && k in vars) ? vars[k] : m; }});
 }}
+// 每列實際有圖的格數（載入精靈圖時偵測；偵測不到為 null，用 STATES 的預設格數）
+var ROW_FRAMES = null;
 function buildFrames(s) {{
-  if (s.frames) {{ var slow = s.slow || 1; return s.frames.map(function(f) {{ return {{ c: f.c, r: s.row, d: f.d * slow }}; }}); }}
-  return Array.from({{length: s.count}}, function(_,i) {{ return {{ c: i, r: s.row, d: i === s.count - 1 ? s.last : s.dur }}; }});
+  var n = ROW_FRAMES && ROW_FRAMES[s.row];
+  if (s.frames) {{
+    var slow = s.slow || 1;
+    if (!n || n === s.frames.length) return s.frames.map(function(f) {{ return {{ c: f.c, r: s.row, d: f.d * slow }}; }});
+    // 格數不同：一輪總長不變，平均分給每格
+    var total = s.frames.reduce(function(a, f) {{ return a + f.d; }}, 0) * slow;
+    return Array.from({{length: n}}, function(_,i) {{ return {{ c: i, r: s.row, d: Math.round(total / n) }}; }});
+  }}
+  var count = n || s.count;
+  return Array.from({{length: count}}, function(_,i) {{ return {{ c: i, r: s.row, d: i === count - 1 ? s.last : s.dur }}; }});
+}}
+// 從右往左找每列最後一個有圖的格子（抽樣 alpha），回傳每列格數；讀不到像素就回 null
+function detectRowFrames(img) {{
+  try {{
+    var cv = document.createElement('canvas');
+    cv.width = img.naturalWidth; cv.height = img.naturalHeight;
+    var ctx = cv.getContext('2d', {{ willReadFrequently: true }});
+    ctx.drawImage(img, 0, 0);
+    var data = ctx.getImageData(0, 0, cv.width, cv.height).data;
+    var cw = cv.width / COLS, ch = cv.height / ROWS, out = [];
+    for (var r = 0; r < ROWS; r++) {{
+      var n = 0;
+      for (var c = COLS - 1; c >= 0 && !n; c--) {{
+        var hits = 0;
+        for (var y = Math.floor(r * ch) + 2; y < (r + 1) * ch - 2 && hits < 30; y += 3)
+          for (var x = Math.floor(c * cw) + 2; x < (c + 1) * cw - 2; x += 3)
+            if (data[(y * cv.width + x) * 4 + 3] > 40 && ++hits >= 30) break;
+        if (hits >= 30) n = c + 1;
+      }}
+      out.push(n);
+    }}
+    dbg('每列格數 ' + out.join(','));
+    return out;
+  }} catch (e) {{ console.warn('[pawpeek] 無法偵測格數', e); return null; }}
 }}
 var pet = document.getElementById('pet');
 // 用 canvas 只畫出單一格（精確裁切），避免縮放後的捨入誤差露出隔壁格的邊緣
@@ -143,8 +177,11 @@ window.loadSprite = function(url) {{
     ROWS = n;
     cellW = img.naturalWidth / COLS;
     cellH = img.naturalHeight / ROWS;
+    ROW_FRAMES = detectRowFrames(img);
     spriteImg = img;
     showFrame(curFrame.c, curFrame.r);
+    // 換圖後格數可能不同：重播目前動作（有排隊中的切換就交給它）
+    if (currentState && !pendingTimer) {{ var s = currentState; currentState = null; play(s); }}
   }};
   img.onerror = function() {{ console.warn('[pawpeek] 精靈圖載入失敗 ' + url); }};
   img.src = url;
