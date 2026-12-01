@@ -230,7 +230,12 @@ fn main() {
 
     if args.len() >= 2 && args[1] == "--setup-copilot" {
         match pawpeek::copilot_hooks::setup() {
-            Ok(path) => println!("已設定 Copilot hook：{}\n開一個新的 Copilot 聊天，桌寵就會出現。", path.display()),
+            Ok(path) => {
+                println!("已設定 Copilot hook：{}\n開一個新的 Copilot 聊天，桌寵就會出現。", path.display());
+                if let Some(l) = pawpeek::launcher::ensure(true) {
+                    println!("想直接叫出桌寵：點兩下 {}（也可以自己加進開機啟動）。", l.display());
+                }
+            }
             Err(e) => { eprintln!("設定失敗：{e}"); std::process::exit(1); }
         }
         return;

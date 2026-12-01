@@ -73,7 +73,7 @@ fn recorded(content: &str) -> Option<(String, String)> {
     Some((version, rest[..end].replace("'\\''", "'")))
 }
 
-fn parse_version(v: &str) -> Vec<u64> {
+pub(crate) fn parse_version(v: &str) -> Vec<u64> {
     v.split('.').map(|p| p.trim().parse().unwrap_or(0)).collect()
 }
 
@@ -93,11 +93,11 @@ fn write(path: &Path, content: &str) -> std::io::Result<()> {
 }
 
 /// 執行檔是否在 cargo 的 `target/` 資料夾底下（開發中的編譯結果，不是安裝的插件）
-fn is_build_output(exe: &str) -> bool {
+pub(crate) fn is_build_output(exe: &str) -> bool {
     Path::new(exe).components().any(|c| c.as_os_str() == "target")
 }
 
-fn current_exe() -> Option<String> {
+pub(crate) fn current_exe() -> Option<String> {
     let exe = std::env::current_exe().ok()?;
     Some(exe.canonicalize().unwrap_or(exe).to_string_lossy().into_owned())
 }

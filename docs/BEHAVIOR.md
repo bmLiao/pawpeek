@@ -129,6 +129,11 @@ hook 事件的對應在 `src/hook.rs`，多對話合併在 `src/state.rs`，前�
   - 找不到 agent 的對話（Windows / macOS / Linux 以外、程序鏈斷掉）結束時，維持「對話數變 0 就離開」。
   - 手動離開：Esc 面板的「👋 離開」或 `/pawpeek:quit`。
   - 手動叫出：在終端機執行 `pawpeek --show`（不用送訊息給 agent、不花 token）。沒在跑就啟動（也解除手動離開），已經在跑就不動。這樣叫出的寵物沒有對話，會一直留著，直到按 Esc 離開，或之後有對話開始又結束、所有 agent 也都關掉。
+  - **啟動檔**：桌寵（正式版）啟動時，在「文件」下的 `.pawpeek/`（與 `.env` 同一層）放一個點兩下就等於 `pawpeek --show` 的檔案：Windows `叫出桌寵.cmd`、macOS `叫出桌寵.command`（其他系統不產生）。給找不到插件執行檔的人（特別是只用 VS Code Copilot 的人）。見 `src/launcher.rs`。
+    - 內容寫死目前執行檔的完整路徑；檔案裡的 `pawpeek-launcher <版本>` 記錄寫入的版本。更新規則同 `~/.copilot/hooks/pawpeek.json`：檔案不存在、記錄的執行檔不見了、或自己的版本比較新才覆寫；同版不同路徑不互相覆蓋；測試版與 `target/` 底下的執行檔不寫。`--setup-copilot` 時一律改寫成指向這次的執行檔。
+    - 執行檔不見了（插件更新後舊資料夾被清掉）：印出提示（Windows 停在「按任意鍵」），不叫出寵物；下次任何對話叫醒新版桌寵時檔案會自動更新。
+    - Windows：批次檔以 UTF-8（不加 BOM）＋ `chcp 65001` 處理中文路徑；執行時會短暫出現命令列視窗。macOS：Finder 點兩下會開「終端機」執行，跑完視窗留著（終端機的預設行為）。
+    - **開機自動叫出由使用者自己設定**，桌寵不會自動登記開機啟動：Windows 把捷徑放進 `shell:startup`；macOS 在「系統設定 → 一般 → 登入項目」加入。刪掉檔案下次桌寵啟動會再產生。
 
 #### GitHub Copilot（🧪 測試中，尚未正式支援）
 
@@ -431,6 +436,7 @@ VS Code Copilot 與 Copilot CLI 會載入同一份 `hooks/hooks.json`（Claude �
 | 多對話合併、優先順序、逾時 | `src/state.rs` |
 | agent 程序偵測（結束就當作對話結束） | `src/agent.rs` |
 | `messages.json` 產生 / 補缺的 key | `src/config.rs` `ensure_files` |
+| 「叫出桌寵」啟動檔（`文件/.pawpeek/`） | `src/launcher.rs` |
 | 狀態通知、特殊泡泡、打招呼 / 告別、更新檢查 | `src/daemon.rs`（`onHookState`、`speech.special`、`queueUpdate`） |
 | 泡泡三層、淡入淡出、打字、掃光 | `src/bubble.rs`（`speech`、CSS） |
 | 前端狀態、拖曳、單擊、雙擊、自言自語、更新提醒排隊 | `src/webview.rs` `CONTROLLER_JS` |
@@ -451,6 +457,7 @@ VS Code Copilot 與 Copilot CLI 會載入同一份 `hooks/hooks.json`（Claude �
 | 日期 | 變更 |
 |------|------|
 | 2026-12-01 | §1.1 Copilot：VS Code 內建 Copilot 視窗（agent host）不讀插件 hooks，改由桌寵維護 `~/.copilot/hooks/pawpeek.json`（啟動時自動寫入 / 更新，`--setup-copilot` / `--remove-copilot`、`.env` `COPILOT_HOOKS=off`）；修正此視窗無法叫醒寵物、生命週期不跟著 Copilot 的問題；明訂「Copilot 結束」= `copilot-runtime` 結束（VS Code 結束）；版本 1.3.15 |
+| 2026-12-01 | §1.1 新增「叫出桌寵」啟動檔：桌寵啟動時在 `文件/.pawpeek/` 產生 `叫出桌寵.cmd`（Windows）/ `叫出桌寵.command`（macOS），點兩下等於 `pawpeek --show`，可自行加進開機啟動；版本 1.3.17 |
 | 2026-12-01 | §1.1 新增 `pawpeek --show`：在終端機手動叫出寵物，不用送訊息給 agent；`target/` 底下的執行檔不自動寫入 `~/.copilot/hooks/pawpeek.json`；版本 1.3.16 |
 | 2026-12-01 | 內建預設外觀改為吉祥物狐狸（取代 Petdex 水獺）；`PET_SKIN` 留空的使用者也會換成狐狸 |
 | 2026-12-01 | §4 拖曳改播 `running-right` / `running-left`（依滑鼠方向，換方向立刻切換），不再用 `jumping` 水平鏡像；`jumping` 只剩待機小動作 |

@@ -11,6 +11,7 @@ pub mod config;
 pub mod copilot_hooks;
 pub mod daemon;
 pub mod hook;
+pub mod launcher;
 pub mod server;
 pub mod skin;
 pub mod state;

@@ -125,6 +125,8 @@ pub fn run_daemon(port: u16) -> Result<(), String> {
     std::thread::spawn(move || { start_server(listener, state_srv, on_cmd); });
     // VS Code 內建 Copilot 只讀 ~/.copilot/hooks/：寫入 / 更新 PawPeek 的 hook（見 copilot_hooks.rs）
     std::thread::spawn(crate::copilot_hooks::ensure_auto);
+    // 在 文件/.pawpeek/ 放「叫出桌寵」啟動檔（見 launcher.rs）
+    std::thread::spawn(crate::launcher::ensure_auto);
 
     // Window
     let mut window_builder = WindowBuilder::new()
