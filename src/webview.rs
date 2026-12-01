@@ -201,11 +201,12 @@ var MIN_HOLD_MS = 800, lastSwitchAt = 0, pendingState = null, pendingTimer = nul
 // 目前動畫播完這一輪（回到第一格）時呼叫一次（拖曳放開後等動作播完才回待機）
 var cycleCb = null;
 function afterCycle(cb) {{ cycleCb = cb; }}
-function play(state) {{
+// now = true：不等 MIN_HOLD_MS 立刻換（拖曳換方向）
+function play(state, now) {{
   if (pendingTimer) {{ clearTimeout(pendingTimer); pendingTimer = null; pendingState = null; }}
   if (state === currentState) return;
   var wait = lastSwitchAt + MIN_HOLD_MS - Date.now();
-  if (currentState !== null && wait > 0) {{
+  if (currentState !== null && wait > 0 && !now) {{
     pendingState = state;
     pendingTimer = setTimeout(function() {{ var s = pendingState; pendingTimer = null; pendingState = null; play(s); }}, wait);
     return;
@@ -472,8 +473,8 @@ window.__geom = function(tag) {
 /// 狀態與說話的控制（拖曳、單擊、雙擊、自言自語、更新提醒）。規則見 docs/BEHAVIOR.md，改動時一併更新。
 /// 需要頁面先定義 `MSG`、`pickMsg`、`fmt`、`M`、`play`、`afterCycle`、`stateLabel`、`pet`，以及 bubble.rs 的 `speech`。
 const CONTROLLER_JS: &str = r#"
-// 各狀態用的動畫；dragging 是拖曳中（只能從待機進入），依滑鼠左右方向水平翻轉
-var ANIM = { idle: 'idle', running: 'running', waiting: 'waiting', review: 'review', failed: 'failed', dragging: 'jumping' };
+// 各狀態用的動畫；dragging 是拖曳中（只能從待機進入），依滑鼠左右方向播 running-right / running-left（見 modeAnim）
+var ANIM = { idle: 'idle', running: 'running', waiting: 'waiting', review: 'review', failed: 'failed' };
 // 狀態 → messages.json 的 state_bubble 欄位（持久台詞）
 var STATE_BUBBLE = { running: 'running', waiting: 'need_confirm', review: 'tool_error', failed: 'error_final' };
 var IDLE_ACTIONS = ['jumping', 'waving', 'review'];
@@ -487,17 +488,15 @@ var lastChatter = 0;
 var pendingUpdate = null;    // 等第一次待機才顯示的更新提醒
 var actionTimer = null;
 
-// 拖曳方向：0 / 1 = 原圖（往右），-1 = 水平翻轉（往左）
+// 拖曳方向：0 / 1 = 往右（running-right），-1 = 往左（running-left）
 var dragDir = 0, dragAccX = 0, DRAG_DIR_PX = 6;
 
 function chatterPool(s) { var c = MSG.chatter || {}; return c[s] || []; }
-function modeAnim() { return ANIM[mode] || 'idle'; }
-function setFlip(on) {
-  var t = on ? 'scaleX(-1)' : '';
-  petCanvas.style.transform = t;
-  miniCanvases.forEach(function(cv) { cv.style.transform = t; }); // 小寵物各自翻轉（站位不鏡像）
+function modeAnim() {
+  if (mode === 'dragging') return dragDir < 0 ? 'running-left' : 'running-right';
+  return ANIM[mode] || 'idle';
 }
-// 拖曳中依滑鼠水平移動翻轉：同方向累積超過 DRAG_DIR_PX 才換（避免手抖左右閃），停下來保持最後方向
+// 拖曳中依滑鼠水平移動換方向（動畫本身就分左右，不鏡像）：同方向累積超過 DRAG_DIR_PX 才換（避免手抖左右閃），停下來保持最後方向
 function trackDragDir(dx) {
   if (mode !== 'dragging' || !dx) return;
   dragAccX = (dx > 0) === (dragAccX > 0) ? dragAccX + dx : dx;
@@ -505,7 +504,7 @@ function trackDragDir(dx) {
   var d = dragAccX > 0 ? 1 : -1;
   if (d === dragDir) return;
   dragDir = d;
-  setFlip(d < 0);
+  play(modeAnim(), true);
 }
 
 // 短暫動作（自言自語、單擊），結束後回到目前狀態的動畫
@@ -538,7 +537,7 @@ function modeBase(m, folder) {
 function enterMode(m, entry, folder) {
   lastFolder = folder || null;
   mode = m; modeSince = Date.now(); lastChatter = modeSince;
-  dragDir = 0; dragAccX = 0; setFlip(false);
+  dragDir = 0; dragAccX = 0;
   clearTimeout(actionTimer); actionTimer = null;
   window.setMinisFollow(m !== 'idle'); // 小寵物：待機各自動，其他狀態跟主體一致（§3.6）
   play(modeAnim());
