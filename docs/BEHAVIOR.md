@@ -130,7 +130,7 @@ hook 事件的對應在 `src/hook.rs`，多對話合併在 `src/state.rs`，前�
   - 手動離開：Esc 面板的「👋 離開」或 `/pawpeek:quit`。
   - 手動叫出：在終端機執行 `pawpeek --show`（不用送訊息給 agent、不花 token）。沒在跑就啟動（也解除手動離開），已經在跑就不動。這樣叫出的寵物沒有對話，會一直留著，直到按 Esc 離開，或之後有對話開始又結束、所有 agent 也都關掉。
   - **啟動檔**：桌寵（正式版）啟動時，在「文件」下的 `.pawpeek/`（與 `.env` 同一層）放一個點兩下就等於 `pawpeek --show` 的檔案：Windows `叫出桌寵.cmd`、macOS `叫出桌寵.command`（其他系統不產生）。給找不到插件執行檔的人（特別是只用 VS Code Copilot 的人）。見 `src/launcher.rs`。
-    - 內容寫死目前執行檔的完整路徑；檔案裡的 `pawpeek-launcher <版本>` 記錄寫入的版本。更新規則同 `~/.copilot/hooks/pawpeek.json`：檔案不存在、記錄的執行檔不見了、或自己的版本比較新才覆寫；同版不同路徑不互相覆蓋；測試版與 `target/` 底下的執行檔不寫。`--setup-copilot` 時一律改寫成指向這次的執行檔。
+    - 內容寫死目前執行檔的完整路徑（Windows 拿掉 `\\?\` 長路徑前綴，`~/.copilot/hooks/pawpeek.json` 也一樣；網路路徑保持原樣）；檔案裡的 `pawpeek-launcher <版本>` 記錄寫入的版本。更新規則同 `~/.copilot/hooks/pawpeek.json`：檔案不存在、記錄的執行檔不見了、或自己的版本比較新才覆寫；同版不同路徑不互相覆蓋；測試版與 `target/` 底下的執行檔不寫。`--setup-copilot` 時一律改寫成指向這次的執行檔。
     - 執行檔不見了（插件更新後舊資料夾被清掉）：印出提示（Windows 停在「按任意鍵」），不叫出寵物；下次任何對話叫醒新版桌寵時檔案會自動更新。
     - Windows：批次檔以 UTF-8（不加 BOM）＋ `chcp 65001` 處理中文路徑；執行時會短暫出現命令列視窗。macOS：Finder 點兩下會開「終端機」執行，跑完視窗留著（終端機的預設行為）。
     - **開機自動叫出由使用者自己設定**，桌寵不會自動登記開機啟動：Windows 把捷徑放進 `shell:startup`；macOS 在「系統設定 → 一般 → 登入項目」加入。刪掉檔案下次桌寵啟動會再產生。
@@ -151,8 +151,6 @@ VS Code Copilot 與 Copilot CLI 會載入同一份 `hooks/hooks.json`（Claude �
 
 | Copilot 事件 | 資料格式 | 狀態 | 說明 |
 |-------------|---------|------|------|
-| 2026-12-01 | §6 預設台詞（`assets/messages.json`）配合預設狐狸外觀改成小狐狸口吻（尾巴、耳朵、嗅嗅、玩球、窩），但不寫明物種，換其他外觀也通用；已存在的使用者檔案照 §6 規則不覆蓋；版本 1.3.18 |
-| 2026-12-01 | §1.3 / §0 / §3.2 / §3.3 / §3.6 第 9、10 列（`look9` / `look10`，只有 11 列的圖才有）原本載入但不播；改為該列有圖時加入待機的小動作（自言自語、單擊、小寵物）；版本 1.3.18 |
 | `SessionStart`（`source` 為 `new` / `resume`…） | 相容 | 開始（打招呼） | matcher 加了 `new` |
 | `UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`PostToolUseFailure`、`PreCompact` | 相容 | 工作中 | |
 | `permissionRequest` | 原生（`hookName`、`sessionId`） | 工作中 | **每次工具呼叫前都會送**，不代表跳出確認框，所以不算等待確認 |
@@ -459,6 +457,9 @@ VS Code Copilot 與 Copilot CLI 會載入同一份 `hooks/hooks.json`（Claude �
 
 | 日期 | 變更 |
 |------|------|
+| 2026-12-01 | §1.1 Windows：寫進 `~/.copilot/hooks/pawpeek.json` 與「叫出桌寵」啟動檔的執行檔路徑拿掉長路徑前綴 `\\?\`（只處理磁碟路徑，網路路徑保持原樣），避免 Windows PowerShell 5.1、cmd、Git Bash 不認得而讓 hook 安靜失效；舊檔在新版啟動時自動重寫；版本 1.3.19 |
+| 2026-12-01 | §6 預設台詞（`assets/messages.json`）配合預設狐狸外觀改成小狐狸口吻（尾巴、耳朵、嗅嗅、玩球、窩），但不寫明物種，換其他外觀也通用；已存在的使用者檔案照 §6 規則不覆蓋；版本 1.3.18 |
+| 2026-12-01 | §1.3 / §0 / §3.2 / §3.3 / §3.6 第 9、10 列（`look9` / `look10`，只有 11 列的圖才有）原本載入但不播；改為該列有圖時加入待機的小動作（自言自語、單擊、小寵物）；版本 1.3.18 |
 | 2026-12-01 | §1.1 Copilot：VS Code 內建 Copilot 視窗（agent host）不讀插件 hooks，改由桌寵維護 `~/.copilot/hooks/pawpeek.json`（啟動時自動寫入 / 更新，`--setup-copilot` / `--remove-copilot`、`.env` `COPILOT_HOOKS=off`）；修正此視窗無法叫醒寵物、生命週期不跟著 Copilot 的問題；明訂「Copilot 結束」= `copilot-runtime` 結束（VS Code 結束）；版本 1.3.15 |
 | 2026-12-01 | §1.1 新增「叫出桌寵」啟動檔：桌寵啟動時在 `文件/.pawpeek/` 產生 `叫出桌寵.cmd`（Windows）/ `叫出桌寵.command`（macOS），點兩下等於 `pawpeek --show`，可自行加進開機啟動；版本 1.3.17 |
 | 2026-12-01 | §1.1 新增 `pawpeek --show`：在終端機手動叫出寵物，不用送訊息給 agent；`target/` 底下的執行檔不自動寫入 `~/.copilot/hooks/pawpeek.json`；版本 1.3.16 |

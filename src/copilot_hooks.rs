@@ -97,9 +97,23 @@ pub(crate) fn is_build_output(exe: &str) -> bool {
     Path::new(exe).components().any(|c| c.as_os_str() == "target")
 }
 
+/// 這次執行的執行檔完整路徑（hook 檔與「叫出桌寵」啟動檔都用這個）
 pub(crate) fn current_exe() -> Option<String> {
     let exe = std::env::current_exe().ok()?;
-    Some(exe.canonicalize().unwrap_or(exe).to_string_lossy().into_owned())
+    Some(strip_verbatim(&exe.canonicalize().unwrap_or(exe).to_string_lossy()))
+}
+
+/// Windows 的 canonicalize 會加長路徑前綴 `\\?\`（例如 `\\?\C:\Users\...`），
+/// Windows PowerShell 5.1、cmd、Git Bash 不一定認得。磁碟路徑（`\\?\X:\`）拿掉前綴；
+/// 網路路徑（`\\?\UNC\...`）等其他形式保持原樣。macOS 路徑不會有這個前綴，不受影響。
+pub(crate) fn strip_verbatim(p: &str) -> String {
+    if let Some(rest) = p.strip_prefix(r"\\?\") {
+        let b = rest.as_bytes();
+        if b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\' {
+            return rest.to_string();
+        }
+    }
+    p.to_string()
 }
 
 /// 桌寵啟動時呼叫：寫入或更新 `~/.copilot/hooks/pawpeek.json`。
@@ -198,6 +212,15 @@ mod tests {
         // 不認得的內容：重寫
         assert!(should_write(Some("{}"), &new, "1.3.15", all));
         assert!(parse_version("1.10.0") > parse_version("1.9.9"));
+    }
+
+    #[test]
+    fn strip_verbatim_only_drive_paths() {
+        assert_eq!(strip_verbatim(r"\\?\C:\Users\a\pawpeek.exe"), r"C:\Users\a\pawpeek.exe");
+        assert_eq!(strip_verbatim(r"\\?\UNC\server\share\pawpeek.exe"), r"\\?\UNC\server\share\pawpeek.exe");
+        assert_eq!(strip_verbatim(r"C:\Users\a\pawpeek.exe"), r"C:\Users\a\pawpeek.exe");
+        assert_eq!(strip_verbatim("/Users/a/bin/pawpeek-macos"), "/Users/a/bin/pawpeek-macos");
+        assert_eq!(strip_verbatim(r"\\?\C:"), r"\\?\C:");
     }
 
     #[test]
