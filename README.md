@@ -74,6 +74,7 @@ VS Code Copilot 與 Copilot CLI 可以載入同一個插件，Windows 上已可�
   - 想開機就叫出：Windows 按 Win+R 輸入 `shell:startup`，把 `叫出桌寵.cmd` 的捷徑放進去；macOS 到「系統設定 → 一般 → 登入項目」加入 `叫出桌寵.command`。
   - 也可以在終端機直接執行插件裡的 `bin/pawpeek --show`（Windows：`bin\pawpeek.exe --show`）。
 - 「等你確認」狀態還不支援。
+- VS Code 更新後若跳出「Copilot's new agent runtime uses different formats and locations for some customizations」詢問要不要遷移：清單裡的 `pawpeek.json` 由桌寵自己維護，選忽略即可。
 
 ## 使用
 
@@ -123,7 +124,7 @@ VS Code Copilot 與 Copilot CLI 可以載入同一個插件，Windows 上已可�
 | `messages.json` | 所有台詞 |
 | `pets/` | 下載或匯入的外觀 |
 
-自訂外觀的圖片格式：8 欄 × 9 或 11 列，每格 192×208（可等比例縮放），png 或 webp。
+自訂外觀的圖片格式：8 欄 × 9 或 11 列，每格 192×208（可等比例縮放），png 或 webp。11 列的圖多出的第 9、10 列會加進待機時隨機做的小動作（自言自語、單擊、小寵物），沒有這兩列也能用。
 
 ### 自訂台詞
 
@@ -132,6 +133,7 @@ VS Code Copilot 與 Copilot CLI 可以載入同一個插件，Windows 上已可�
 - 陣列會隨機挑一句；字串和陣列可以互換。
 - 刪掉的欄位改用預設值。
 - 更新版本時會自動補上新欄位，你改過的內容不會被覆蓋。
+- 已經有的台詞不會跟著新版的預設值更新；想換成新版預設台詞，刪掉 `messages.json`（或其中某個欄位），下次啟動會重新產生。
 
 | 欄位 | 用途 |
 |------|------|
