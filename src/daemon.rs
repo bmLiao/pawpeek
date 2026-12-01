@@ -110,6 +110,8 @@ pub fn run_daemon(port: u16) -> Result<(), String> {
         let ui = match cmd {
             "import_skin" => UiCommand::ImportSkin,
             "reload_skin" => UiCommand::ReloadSkin,
+            // `pawpeek --show`：只是把桌寵叫出來（沒在跑時由 send_cmd 啟動），已經在跑就什麼都不做
+            "show" => return,
             // 手動離開：下次新 session 開始才會再出現
             "quit" => { mark_manual_quit(); UiCommand::Quit }
             // 測試版限定：`pawpeek --js <程式碼>` 在寵物頁執行 JS（實測面板 / 泡泡用，見 PLUGIN.md）

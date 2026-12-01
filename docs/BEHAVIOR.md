@@ -128,6 +128,7 @@ hook 事件的對應在 `src/hook.rs`，多對話合併在 `src/state.rs`，前�
   - 例：Claude Code CLI 打 `/exit` 或一次性模式（`-p`）跑完 → `claude.exe` 本身結束，算程式關掉 → 離開。
   - 找不到 agent 的對話（Windows / macOS / Linux 以外、程序鏈斷掉）結束時，維持「對話數變 0 就離開」。
   - 手動離開：Esc 面板的「👋 離開」或 `/pawpeek:quit`。
+  - 手動叫出：在終端機執行 `pawpeek --show`（不用送訊息給 agent、不花 token）。沒在跑就啟動（也解除手動離開），已經在跑就不動。這樣叫出的寵物沒有對話，會一直留著，直到按 Esc 離開，或之後有對話開始又結束、所有 agent 也都關掉。
 
 #### GitHub Copilot（🧪 測試中，尚未正式支援）
 
@@ -137,7 +138,7 @@ VS Code Copilot 與 Copilot CLI 會載入同一份 `hooks/hooks.json`（Claude �
 
 - 內容 = 插件 `hooks.json` 的事件與設定，指令改成直接呼叫本機執行檔：`command`（macOS，Copilot 以 `/bin/bash` 執行）、`powershell`（Windows）。
 - 指令先檢查執行檔還在不在，不在就讀掉 stdin、結束碼 0（插件更新後舊版本資料夾被清掉時，不能擋下 Copilot 的工具呼叫）。
-- 指令結尾的 `# pawpeek-hooks <版本>` 記錄寫入的版本。桌寵（正式版）啟動時自動寫入 / 更新：檔案不存在、記錄的執行檔不見了、或自己的版本比較新才覆寫；同版不同路徑不互相覆蓋。測試版不寫。
+- 指令結尾的 `# pawpeek-hooks <版本>` 記錄寫入的版本。桌寵（正式版）啟動時自動寫入 / 更新：檔案不存在、記錄的執行檔不見了、或自己的版本比較新才覆寫；同版不同路徑不互相覆蓋。測試版、以及 repo `target/` 底下編出的執行檔不寫（避免開發時蓋掉已安裝插件的路徑）。
 - 手動：`pawpeek --setup-copilot` 一律寫入（給只用 Copilot、沒有 Claude Code 叫醒桌寵的人）；`pawpeek --remove-copilot` 刪檔並在 `.env` 記 `COPILOT_HOOKS=off`，之後不再自動寫入。
 - 實測（macOS，VS Code 1.148）：`SessionStart` → `UserPromptSubmit` → `PreToolUse` / `permissionRequest` / `PostToolUse` → `Stop`，資料為 snake_case（`Stop` 也帶 `transcript_path`）；執行 hook 的上層程序直接是 `copilot-runtime`，VS Code 開著就一直在，所以完成後寵物不會離開，關掉 VS Code 才離開。
 - **「Copilot 結束」的定義 = `copilot-runtime` 程序結束**（實際上就是結束 VS Code：macOS ⌘Q、Windows 關掉最後一個視窗）。待機、關聊天面板、開新聊天、關掉其中一個視窗、重新載入視窗都不算（所有視窗共用同一支 `copilot-runtime`，重新載入也不會重開）；單一聊天收到 `SessionEnd` 只讓對話數減一。所以 VS Code 開著時，即使沒有聊天，寵物也會留著。
@@ -308,7 +309,7 @@ VS Code Copilot 與 Copilot CLI 會載入同一份 `hooks/hooks.json`（Claude �
 **Esc 離開**：
 
 - 標題 `panel.quit_title`，一個「👋 離開」按鈕（`panel.quit`，滑過提示 `panel.quit_hint`）。
-- 按下：讓寵物離開，與 `/pawpeek:quit` 相同（不說告別、立刻結束；之後只有新對話開始 `SessionStart` 才會再出現）。Copilot 沒有指令可用，靠這個關閉。
+- 按下：讓寵物離開，與 `/pawpeek:quit` 相同（不說告別、立刻結束；之後只有新對話開始 `SessionStart` 或執行 `pawpeek --show` 才會再出現）。Copilot 沒有指令可用，靠這個關閉。
 - 只按 Esc 不會離開，一定要點按鈕。
 
 ### 3.6 小寵物（F3）
@@ -450,6 +451,7 @@ VS Code Copilot 與 Copilot CLI 會載入同一份 `hooks/hooks.json`（Claude �
 | 日期 | 變更 |
 |------|------|
 | 2026-12-01 | §1.1 Copilot：VS Code 內建 Copilot 視窗（agent host）不讀插件 hooks，改由桌寵維護 `~/.copilot/hooks/pawpeek.json`（啟動時自動寫入 / 更新，`--setup-copilot` / `--remove-copilot`、`.env` `COPILOT_HOOKS=off`）；修正此視窗無法叫醒寵物、生命週期不跟著 Copilot 的問題；明訂「Copilot 結束」= `copilot-runtime` 結束（VS Code 結束）；版本 1.3.15 |
+| 2026-12-01 | §1.1 新增 `pawpeek --show`：在終端機手動叫出寵物，不用送訊息給 agent；`target/` 底下的執行檔不自動寫入 `~/.copilot/hooks/pawpeek.json`；版本 1.3.16 |
 | 2026-12-01 | 內建預設外觀改為吉祥物狐狸（取代 Petdex 水獺）；`PET_SKIN` 留空的使用者也會換成狐狸 |
 | 2026-12-01 | §4 拖曳改播 `running-right` / `running-left`（依滑鼠方向，換方向立刻切換），不再用 `jumping` 水平鏡像；`jumping` 只剩待機小動作 |
 | 2026-11-30 | 寵物出現時不搶焦點（macOS）：啟動時不把程式拉到前景（`set_activate_ignoring_other_apps(false)`），視窗用 `orderFrontRegardless` 顯示（不用 tao 會取得焦點的 `set_visible(true)`）；點過寵物才取得焦點。Windows 不變 |

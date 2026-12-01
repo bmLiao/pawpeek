@@ -92,6 +92,11 @@ fn write(path: &Path, content: &str) -> std::io::Result<()> {
     std::fs::write(path, content)
 }
 
+/// 執行檔是否在 cargo 的 `target/` 資料夾底下（開發中的編譯結果，不是安裝的插件）
+fn is_build_output(exe: &str) -> bool {
+    Path::new(exe).components().any(|c| c.as_os_str() == "target")
+}
+
 fn current_exe() -> Option<String> {
     let exe = std::env::current_exe().ok()?;
     Some(exe.canonicalize().unwrap_or(exe).to_string_lossy().into_owned())
@@ -104,6 +109,8 @@ pub fn ensure_auto() {
     let off = crate::config::load_env().get(ENV_KEY).map(|v| v.trim().eq_ignore_ascii_case("off")).unwrap_or(false);
     if off { return; }
     let (Some(path), Some(exe)) = (hooks_file(), current_exe()) else { return };
+    // 開發時在 repo 用 cargo build --release 編出的執行檔（在 target/ 底下）也不寫，避免蓋掉已安裝插件的路徑
+    if is_build_output(&exe) { return; }
     let version = env!("CARGO_PKG_VERSION");
     let desired = render(&exe, version);
     let existing = std::fs::read_to_string(&path).ok();
@@ -191,6 +198,14 @@ mod tests {
         // 不認得的內容：重寫
         assert!(should_write(Some("{}"), &new, "1.3.15", all));
         assert!(parse_version("1.10.0") > parse_version("1.9.9"));
+    }
+
+    #[test]
+    fn build_output_is_skipped() {
+        assert!(is_build_output("/Users/me/pawpeek/target/release/pawpeek"));
+        assert!(is_build_output(r"C:\dev\pawpeek\target\release\pawpeek.exe") == cfg!(windows));
+        assert!(!is_build_output("/Users/me/.claude/plugins/cache/pawpeek/pawpeek/1.3.15/bin/pawpeek-macos"));
+        assert!(!is_build_output("/Users/me/targets/pawpeek"));
     }
 
     /// 測試用暫存資料夾（路徑含空白與單引號，順便測引號處理）

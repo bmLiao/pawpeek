@@ -113,6 +113,8 @@ powershell -File tests\hook-probe\run-agent.ps1 -Out <資料夾> -Agent claude -
 
 - 除錯：環境變數 `PAWPEEK_HOOK_LOG=<檔案>` 會讓 `pawpeek --hook` 記下收到的資料與對應事件。
   測試版（debug build）沒設這個變數時，也會記到 `<文件>/.pawpeek/hook-debug.jsonl`（VS Code Copilot 的 hook 繼承 VS Code 的環境變數，沒辦法另外設）。
+- VS Code 內建 Copilot 視窗（agent host）不讀插件 hooks，只讀 `~/.copilot/hooks/*.json`（見 `docs/BEHAVIOR.md` §1.1）。測試時可用 `bin/pawpeek --setup-copilot` 指向要測的執行檔，測完 `--remove-copilot`（會在 `.env` 記 `COPILOT_HOOKS=off`，要恢復自動寫入請再 `--setup-copilot` 或清掉這行）。
+  repo `target/` 底下的執行檔與測試版不會自動改寫這個檔；要隔離 Claude Code 的事件，可在該檔的指令 `exec` 前加 `PAWPEEK_PORT=<其他埠>`。
 - VS Code Copilot：在 VS Code 設定加 `"chat.plugins.enabled": true` 與 `"chat.pluginLocations": { "<測試插件資料夾>": true }`，再用 `code chat -r -m agent "<提示詞>"` 送訊息。
   VS Code 會把插件複製到 `%APPDATA%\Code\agentPlugins\` 執行，換了執行檔要執行「Chat: Update Plugins」或重新載入視窗才會重新複製。
 - 腳本要存成帶 BOM 的 UTF-8，否則 Windows PowerShell 5.1 讀中文註解會壞掉。

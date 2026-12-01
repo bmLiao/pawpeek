@@ -70,6 +70,7 @@ VS Code Copilot 與 Copilot CLI 可以載入同一個插件，Windows 上已可�
   只用 Copilot 的話，手動執行一次插件裡的執行檔：macOS `bin/pawpeek --setup-copilot`、Windows `bin\pawpeek.exe --setup-copilot`，再開新的 Copilot 聊天。
   不想要：執行 `--remove-copilot`（之後不再自動加回），或在 `文件/.pawpeek/.env` 設 `COPILOT_HOOKS=off`。
 - Copilot 沒有斜線指令，換外觀用 **F1**、讓寵物離開用 **Esc**。
+- 想先叫出寵物、不想為此送訊息（花 token）：在終端機執行插件裡的 `bin/pawpeek --show`（Windows：`bin\pawpeek.exe --show`）。
 - 「等你確認」狀態還不支援。
 
 ## 使用

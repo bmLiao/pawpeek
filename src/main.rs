@@ -217,6 +217,17 @@ fn main() {
     }
 
     // VS Code 內建 Copilot / Copilot CLI：把 hook 寫進 ~/.copilot/hooks/pawpeek.json（見 copilot_hooks.rs）
+    // 手動叫出桌寵（不用送訊息給 agent）：沒在跑就啟動，已經在跑就不動
+    if args.len() >= 2 && args[1] == "--show" {
+        if send_cmd(port, br#"{"cmd":"show"}"#) {
+            println!("桌寵出來了。");
+        } else {
+            eprintln!("桌寵沒有回應，請稍後再試。");
+            std::process::exit(1);
+        }
+        return;
+    }
+
     if args.len() >= 2 && args[1] == "--setup-copilot" {
         match pawpeek::copilot_hooks::setup() {
             Ok(path) => println!("已設定 Copilot hook：{}\n開一個新的 Copilot 聊天，桌寵就會出現。", path.display()),
