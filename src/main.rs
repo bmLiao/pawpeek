@@ -216,6 +216,22 @@ fn main() {
         return;
     }
 
+    // VS Code 內建 Copilot / Copilot CLI：把 hook 寫進 ~/.copilot/hooks/pawpeek.json（見 copilot_hooks.rs）
+    if args.len() >= 2 && args[1] == "--setup-copilot" {
+        match pawpeek::copilot_hooks::setup() {
+            Ok(path) => println!("已設定 Copilot hook：{}\n開一個新的 Copilot 聊天，桌寵就會出現。", path.display()),
+            Err(e) => { eprintln!("設定失敗：{e}"); std::process::exit(1); }
+        }
+        return;
+    }
+    if args.len() >= 2 && args[1] == "--remove-copilot" {
+        match pawpeek::copilot_hooks::remove() {
+            Ok(path) => println!("已移除 Copilot hook：{}\n之後桌寵啟動也不會再自動加回（要恢復請執行 --setup-copilot）。", path.display()),
+            Err(e) => { eprintln!("移除失敗：{e}"); std::process::exit(1); }
+        }
+        return;
+    }
+
     if args.len() >= 2 && args[1] == "--set-skin" {
         // 名稱可能含空白：其餘參數全部接起來
         set_skin(port, &args[2..].join(" "));

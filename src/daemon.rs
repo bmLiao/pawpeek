@@ -121,6 +121,8 @@ pub fn run_daemon(port: u16) -> Result<(), String> {
         if let Ok(p) = proxy_cmd.lock() { let _ = p.send_event(ui); }
     });
     std::thread::spawn(move || { start_server(listener, state_srv, on_cmd); });
+    // VS Code 內建 Copilot 只讀 ~/.copilot/hooks/：寫入 / 更新 PawPeek 的 hook（見 copilot_hooks.rs）
+    std::thread::spawn(crate::copilot_hooks::ensure_auto);
 
     // Window
     let mut window_builder = WindowBuilder::new()
