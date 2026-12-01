@@ -140,6 +140,7 @@ VS Code Copilot 與 Copilot CLI 會載入同一份 `hooks/hooks.json`（Claude �
 - 指令結尾的 `# pawpeek-hooks <版本>` 記錄寫入的版本。桌寵（正式版）啟動時自動寫入 / 更新：檔案不存在、記錄的執行檔不見了、或自己的版本比較新才覆寫；同版不同路徑不互相覆蓋。測試版不寫。
 - 手動：`pawpeek --setup-copilot` 一律寫入（給只用 Copilot、沒有 Claude Code 叫醒桌寵的人）；`pawpeek --remove-copilot` 刪檔並在 `.env` 記 `COPILOT_HOOKS=off`，之後不再自動寫入。
 - 實測（macOS，VS Code 1.148）：`SessionStart` → `UserPromptSubmit` → `PreToolUse` / `permissionRequest` / `PostToolUse` → `Stop`，資料為 snake_case（`Stop` 也帶 `transcript_path`）；執行 hook 的上層程序直接是 `copilot-runtime`，VS Code 開著就一直在，所以完成後寵物不會離開，關掉 VS Code 才離開。
+- **「Copilot 結束」的定義 = `copilot-runtime` 程序結束**（實際上就是結束 VS Code：macOS ⌘Q、Windows 關掉最後一個視窗）。待機、關聊天面板、開新聊天、關掉其中一個視窗、重新載入視窗都不算（所有視窗共用同一支 `copilot-runtime`，重新載入也不會重開）；單一聊天收到 `SessionEnd` 只讓對話數減一。所以 VS Code 開著時，即使沒有聊天，寵物也會留著。
 - 已知：同時用 `copilot plugin install` 裝了插件的 Copilot CLI 可能每個事件收到兩次（尚未實測；以對話 ID 計數，預期不影響狀態）。組織以 managed settings 限制 hooks（`allowManagedHooksOnly` / `disableAllHooks`）時無效。大部分事件送的是與 Claude Code 相容的 snake_case 資料，對應與上表相同；差異如下（Copilot CLI 實測）：
 
 | Copilot 事件 | 資料格式 | 狀態 | 說明 |
@@ -448,7 +449,7 @@ VS Code Copilot 與 Copilot CLI 會載入同一份 `hooks/hooks.json`（Claude �
 
 | 日期 | 變更 |
 |------|------|
-| 2026-12-01 | §1.1 Copilot：VS Code 內建 Copilot 視窗（agent host）不讀插件 hooks，改由桌寵維護 `~/.copilot/hooks/pawpeek.json`（啟動時自動寫入 / 更新，`--setup-copilot` / `--remove-copilot`、`.env` `COPILOT_HOOKS=off`）；修正此視窗無法叫醒寵物、生命週期不跟著 Copilot 的問題 |
+| 2026-12-01 | §1.1 Copilot：VS Code 內建 Copilot 視窗（agent host）不讀插件 hooks，改由桌寵維護 `~/.copilot/hooks/pawpeek.json`（啟動時自動寫入 / 更新，`--setup-copilot` / `--remove-copilot`、`.env` `COPILOT_HOOKS=off`）；修正此視窗無法叫醒寵物、生命週期不跟著 Copilot 的問題；明訂「Copilot 結束」= `copilot-runtime` 結束（VS Code 結束）；版本 1.3.15 |
 | 2026-12-01 | 內建預設外觀改為吉祥物狐狸（取代 Petdex 水獺）；`PET_SKIN` 留空的使用者也會換成狐狸 |
 | 2026-12-01 | §4 拖曳改播 `running-right` / `running-left`（依滑鼠方向，換方向立刻切換），不再用 `jumping` 水平鏡像；`jumping` 只剩待機小動作 |
 | 2026-11-30 | 寵物出現時不搶焦點（macOS）：啟動時不把程式拉到前景（`set_activate_ignoring_other_apps(false)`），視窗用 `orderFrontRegardless` 顯示（不用 tao 會取得焦點的 `set_visible(true)`）；點過寵物才取得焦點。Windows 不變 |
