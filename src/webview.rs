@@ -84,6 +84,9 @@ var STATES = {{
   waiting:        {{ row: 6, count: 6, dur: 150, last: 260 }},
   running:        {{ row: 7, count: 6, dur: 120, last: 220 }},
   review:         {{ row: 8, count: 6, dur: 150, last: 280 }},
+  // 第 9、10 列只有 11 列的圖才有：有圖時當待機的小動作（見 withExtraRows）
+  look9:          {{ row: 9, count: 8, dur: 150, last: 150 }},
+  look10:         {{ row: 10, count: 8, dur: 150, last: 150 }},
 }};
 // 用實體按鍵（e.code）判斷，開中文輸入法時也有效
 function keyName(e) {{
@@ -120,6 +123,14 @@ function buildFrames(s) {{
   }}
   var count = n || s.count;
   return Array.from({{length: count}}, function(_,i) {{ return {{ c: i, r: s.row, d: i === count - 1 ? s.last : s.dur }}; }});
+}}
+// 待機小動作清單加上這張圖有的額外列（第 9、10 列；偵測不到像素時看列數）
+var EXTRA_IDLE_ACTIONS = ['look9', 'look10'];
+function withExtraRows(list) {{
+  return list.concat(EXTRA_IDLE_ACTIONS.filter(function(a) {{
+    var r = STATES[a].row;
+    return r < ROWS && (ROW_FRAMES ? ROW_FRAMES[r] > 0 : true);
+  }}));
 }}
 // 從右往左找每列最後一個有圖的格子（抽樣 alpha），回傳每列格數；讀不到像素就回 null
 function detectRowFrames(img) {{
@@ -418,14 +429,16 @@ window.setMinisFollow = function(on) {
 // 主體待機時做小動作（自言自語、單擊）：三隻各換一個不同的動作，同樣長度
 window.minisAction = function(ms) {
   if (!minisOn() || miniFollow) return;
-  var acts = shuffled(MINI_ACTIONS);
+  var acts = shuffled(withExtraRows(MINI_ACTIONS));
   minis.forEach(function(m, i) { miniAct(m, acts[i % acts.length], ms); });
 };
 // 待機時偶爾自己做個小動作（每 4 秒每隻 15%，2～4 秒）
 setInterval(function() {
   if (!minisOn() || miniFollow) return;
   minis.forEach(function(m) {
-    if (!m.actTimer && Math.random() < 0.15) miniAct(m, MINI_ACTIONS[Math.floor(Math.random() * MINI_ACTIONS.length)], 2000 + Math.random() * 2000);
+    if (m.actTimer || Math.random() >= 0.15) return;
+    var pool = withExtraRows(MINI_ACTIONS);
+    miniAct(m, pool[Math.floor(Math.random() * pool.length)], 2000 + Math.random() * 2000);
   });
 }, 4000);
 // 站位：寵物右下角排成三角形，▲ / ▼ 輪流（第一次隨機）；同排中心距 32%、上下排差 14%（寬 28%，上下排斜向稍微重疊）；各 ±4% 隨機；下排疊在前面
@@ -577,7 +590,7 @@ setInterval(function() {
   // 閉嘴模式：照常擲骰、做小動作，只是不冒泡泡
   if (!window.__quiet && !speech.say(pickMsg(chatterPool(mode)), CHATTER_MS)) return;
   lastChatter = now;
-  if (mode === 'idle') playAction(IDLE_ACTIONS[Math.floor(Math.random() * IDLE_ACTIONS.length)], 5000);
+  if (mode === 'idle') { var acts = withExtraRows(IDLE_ACTIONS); playAction(acts[Math.floor(Math.random() * acts.length)], 5000); }
 }, 10000);
 
 // F2：閉嘴模式開關（§3.7）。只留需要使用者操作或通知的台詞；切換時不說話，記住設定
@@ -736,7 +749,8 @@ function singleClick() {
   if (!speech.say(pickMsg(chatterPool(m)), CHATTER_MS)) return; // 特殊狀態期間不說
   if (m === 'idle') {
     clickBusy = true;
-    playAction(CLICK_ACTIONS[Math.floor(Math.random() * CLICK_ACTIONS.length)], 2000);
+    var acts = withExtraRows(CLICK_ACTIONS);
+    playAction(acts[Math.floor(Math.random() * acts.length)], 2000);
     setTimeout(function() { clickBusy = false; }, 2000);
   }
 }
