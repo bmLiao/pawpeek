@@ -63,9 +63,12 @@ claude plugin install pawpeek@pawpeek
 
 ### GitHub Copilot（🧪 測試中）
 
-VS Code Copilot 與 Copilot CLI 可以載入同一個插件，目前在 Windows 上已可使用，macOS 尚未測試。
+VS Code Copilot 與 Copilot CLI 可以載入同一個插件，Windows 上已可使用；macOS 已實測 VS Code 內建 Copilot 視窗（Windows 上的這個視窗待實測）。
 
 - **VS Code**：設定開啟 `chat.plugins.enabled` →「Chat: Open Customizations」→ Configure Marketplaces → 加入 `bmLiao/pawpeek` → 安裝。更新時執行「Chat: Update Plugins」（和 Claude Code 是分開安裝、分開更新）。
+- **VS Code 內建 Copilot 視窗**（新版 VS Code）不讀插件的 hook，改讀 `~/.copilot/hooks/`。桌寵啟動時會自動寫入 `~/.copilot/hooks/pawpeek.json`，所以只要用 Claude Code 叫出過一次桌寵就會生效。
+  只用 Copilot 的話，手動執行一次插件裡的執行檔：macOS `bin/pawpeek --setup-copilot`、Windows `bin\pawpeek.exe --setup-copilot`，再開新的 Copilot 聊天。
+  不想要：執行 `--remove-copilot`（之後不再自動加回），或在 `文件/.pawpeek/.env` 設 `COPILOT_HOOKS=off`。
 - Copilot 沒有斜線指令，換外觀用 **F1**、讓寵物離開用 **Esc**。
 - 「等你確認」狀態還不支援。
 

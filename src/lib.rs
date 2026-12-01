@@ -8,6 +8,7 @@ pub mod assets;
 pub mod bubble;
 pub mod client;
 pub mod config;
+pub mod copilot_hooks;
 pub mod daemon;
 pub mod hook;
 pub mod server;
