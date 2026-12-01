@@ -16,7 +16,7 @@
 | **嚴重錯誤** | **拖曳** | **打招呼** | **開心** |
 | <img src="asset-processing/gifs/fox_row_5.gif" alt="嚴重錯誤" width="112"> | <img src="asset-processing/gifs/fox_row_1.gif" alt="拖曳" width="112"> | <img src="asset-processing/gifs/fox_row_3.gif" alt="打招呼" width="112"> | <img src="asset-processing/gifs/fox_row_4.gif" alt="開心" width="112"> |
 
-圖為專案吉祥物狐狸；預設外觀是水獺，可換成任何 [Petdex](https://petdex.dev) 外觀或自己的圖。
+預設外觀是專案吉祥物狐狸，也可以換成任何 [Petdex](https://petdex.dev) 外觀或自己的圖。
 
 ## 特色
 
