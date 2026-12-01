@@ -1,6 +1,6 @@
 # PawPeek 🐾
 
-<img src="asset-processing/gifs/fox_row_4.gif" alt="PawPeek 吉祥物狐狸" width="160" align="right">
+<img src="asset-processing/gifs/fox_row_6.gif" alt="PawPeek 吉祥物狐狸" width="160" align="right">
 
 會探頭看你 AI 在忙什麼的桌寵。PawPeek 是 Claude Code 插件：桌面上一隻透明背景的小寵物，隨 Claude Code 的狀態換動作、冒泡泡說話。
 
@@ -13,8 +13,8 @@
 | 待機 | 工作中 | 等你確認 | 出錯 |
 |:---:|:---:|:---:|:---:|
 | <img src="asset-processing/gifs/fox_row_0.gif" alt="待機" width="112"> | <img src="asset-processing/gifs/fox_row_7.gif" alt="工作中" width="112"> | <img src="asset-processing/gifs/fox_row_6.gif" alt="等你確認" width="112"> | <img src="asset-processing/gifs/fox_row_8.gif" alt="出錯" width="112"> |
-| **嚴重錯誤** | **拖曳** | **打招呼** | **開心** |
-| <img src="asset-processing/gifs/fox_row_5.gif" alt="嚴重錯誤" width="112"> | <img src="asset-processing/gifs/fox_row_1.gif" alt="拖曳" width="112"> | <img src="asset-processing/gifs/fox_row_3.gif" alt="打招呼" width="112"> | <img src="asset-processing/gifs/fox_row_4.gif" alt="開心" width="112"> |
+| **嚴重錯誤** | **拖曳** | **舔舔手** | **打瞌睡** |
+| <img src="asset-processing/gifs/fox_row_5.gif" alt="嚴重錯誤" width="112"> | <img src="asset-processing/gifs/fox_row_1.gif" alt="拖曳" width="112"> | <img src="asset-processing/gifs/fox_row_3.gif" alt="舔舔手" width="112"> | <img src="asset-processing/gifs/fox_row_4.gif" alt="打瞌睡" width="112"> |
 
 預設外觀是專案吉祥物狐狸，也可以換成任何 [Petdex](https://petdex.dev) 外觀或自己的圖。
 

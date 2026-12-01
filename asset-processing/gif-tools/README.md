@@ -18,7 +18,7 @@
 | `gif-tools/rows2sheet.py` | 分列圖合成精靈圖 |
 | `gif-tools/ruler2.py` | 格子底部放大加刻度，人工量腳的位置 |
 
-2026-12-01：原本合成時把原圖各列照順序直接貼進精靈圖，列的用途全部錯位；已在 `fox_sheet.png` 上直接重排（往左跑＝往右跑逐格水平翻轉），並重新切出 `fox_row_*.png`。
+2026-12-01：原本合成時把原圖各列照順序直接貼進精靈圖，列的用途全部錯位；已在 `fox_sheet.png` 上直接重排（往左跑＝往右跑逐格水平翻轉），並重新切出 `fox_row_*.png`。同日再交換第 4↔6、5↔8 列（等待確認＝愛心、嚴重錯誤＝頭暈、工具出錯＝趴下、`jumping`＝打瞌睡），`fox_sheet.png`、`fox_row_*.png`、`gifs/`、`fox-demo.html`、`assets/default_spritesheet.webp` 一起更新。
 
 Python 需要 `pillow numpy scipy`。之前裝在 session 暫存區的 venv，已經不在了，要重裝：
 
@@ -85,7 +85,7 @@ PawPeek 規格：8 欄 × 9 或 11 列，每格 192×208（可等比例縮放）
 - 每列格數、每格時間照 PawPeek（`src/webview.rs` 的 `STATES`、`detectRowFrames`、`buildFrames`），一列一個 GIF，一輪就是一次循環，時間精準。
 - 透明底：alpha < 128 當透明，其餘照原色；同一列共用 255 色調色盤（多格拼接後八叉樹取色，少量顏色如球、Zz、愛心不會跑掉）。
 - 程式的 `STATES` 有改時，腳本裡的 `STATES` 要一起改。
-- 專案 README 的展示圖直接引用 `gifs/` 裡的檔案（最上面大圖是第 4 列愛心），重產後 README 自動更新。
+- 專案 README 的展示圖直接引用 `gifs/` 裡的檔案（最上面大圖是第 6 列愛心），重產後 README 自動更新。
 
 ### 已知限制
 
