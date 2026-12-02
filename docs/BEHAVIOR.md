@@ -132,7 +132,7 @@ hook 事件的對應在 `src/hook.rs`，多對話合併在 `src/state.rs`，前�
   - **啟動檔**：桌寵（正式版）啟動時，在「文件」下的 `.pawpeek/`（與 `.env` 同一層）放一個點兩下就等於 `pawpeek --show` 的檔案：Windows `叫出桌寵.cmd`、macOS `叫出桌寵.command`（其他系統不產生）。給找不到插件執行檔的人（特別是只用 VS Code Copilot 的人）。見 `src/launcher.rs`。
     - 內容寫死目前執行檔的完整路徑（Windows 拿掉 `\\?\` 長路徑前綴，`~/.copilot/hooks/pawpeek.json` 也一樣；網路路徑保持原樣）；檔案裡的 `pawpeek-launcher <版本>` 記錄寫入的版本。更新規則同 `~/.copilot/hooks/pawpeek.json`：檔案不存在、記錄的執行檔不見了、或自己的版本比較新才覆寫；同版不同路徑不互相覆蓋；測試版與 `target/` 底下的執行檔不寫。`--setup-copilot` 時一律改寫成指向這次的執行檔。
     - 執行檔不見了（插件更新後舊資料夾被清掉）：印出提示（Windows 停在「按任意鍵」），不叫出寵物；下次任何對話叫醒新版桌寵時檔案會自動更新。
-    - Windows：批次檔以 UTF-8（不加 BOM）＋ `chcp 65001` 處理中文路徑；執行時會短暫出現命令列視窗。macOS：Finder 點兩下會開「終端機」執行，跑完視窗留著（終端機的預設行為）。
+    - Windows：批次檔只用 ASCII（註解與提示訊息為英文，路徑中的使用者資料夾寫成 `%USERPROFILE%`），不切換代碼頁——cmd.exe 邊讀邊跑，檔案含中文又中途 `chcp 65001` 會讀錯行、把註解後半段當指令執行。只有路徑在使用者資料夾以外且含非 ASCII 字元時才加 `chcp 65001`。執行時會短暫出現命令列視窗。macOS：Finder 點兩下會開「終端機」執行，跑完視窗留著（終端機的預設行為）。
     - **開機自動叫出由使用者自己設定**，桌寵不會自動登記開機啟動：Windows 把捷徑放進 `shell:startup`；macOS 在「系統設定 → 一般 → 登入項目」加入。刪掉檔案下次桌寵啟動會再產生。
 
 #### GitHub Copilot（🧪 測試中，尚未正式支援）
@@ -151,6 +151,7 @@ VS Code Copilot 與 Copilot CLI 會載入同一份 `hooks/hooks.json`（Claude �
 
 | Copilot 事件 | 資料格式 | 狀態 | 說明 |
 |-------------|---------|------|------|
+| 2026-12-02 | Windows 啟動檔 `叫出桌寵.cmd` 改為純 ASCII（英文訊息、`%USERPROFILE%`），修正中文註解被當指令執行、出現 `is not recognized` 的錯誤 |
 | `SessionStart`（`source` 為 `new` / `resume`…） | 相容 | 開始（打招呼） | matcher 加了 `new` |
 | `UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`PostToolUseFailure`、`PreCompact` | 相容 | 工作中 | |
 | `permissionRequest` | 原生（`hookName`、`sessionId`） | 工作中 | **每次工具呼叫前都會送**，不代表跳出確認框，所以不算等待確認 |

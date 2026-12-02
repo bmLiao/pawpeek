@@ -22,27 +22,45 @@ pub fn launcher_file() -> Option<PathBuf> {
     FILE_NAME.map(|n| crate::config::app_dir().join(n))
 }
 
-/// Windows 批次檔（CRLF、UTF-8 不加 BOM，靠 `chcp 65001` 讀中文路徑與訊息）
+const USERPROFILE_VAR: &str = "%USERPROFILE%";
+
+/// Windows 批次檔（CRLF、只用 ASCII、不切代碼頁）。
+/// cmd.exe 邊讀邊跑、用位元組位置記下一行，檔案有中文又中途 `chcp 65001` 時位置會算錯，
+/// 把某行的後半段當指令執行；所以註解與訊息都用英文，使用者資料夾換成 `%USERPROFILE%`。
+/// 剩下的路徑仍有非 ASCII 字元（插件不在使用者資料夾底下）時才退回 `chcp 65001`。
 pub fn render_cmd(exe: &str, version: &str) -> String {
-    let p = exe.replace('%', "%%");
-    [
-        "@echo off".to_string(),
-        "chcp 65001 >nul".to_string(),
+    render_cmd_with(exe, version, std::env::var("USERPROFILE").ok().as_deref())
+}
+
+fn render_cmd_with(exe: &str, version: &str, userprofile: Option<&str>) -> String {
+    let p = match userprofile.map(|u| u.trim_end_matches('\\')).filter(|u| !u.is_empty()) {
+        Some(u) if exe.len() > u.len()
+            && exe.is_char_boundary(u.len())
+            && exe[..u.len()].eq_ignore_ascii_case(u)
+            && exe[u.len()..].starts_with('\\') =>
+        {
+            format!("{USERPROFILE_VAR}{}", exe[u.len()..].replace('%', "%%"))
+        }
+        _ => exe.replace('%', "%%"),
+    };
+    let mut lines = vec!["@echo off".to_string()];
+    if !p.is_ascii() { lines.push("chcp 65001 >nul".to_string()); }
+    lines.extend([
         format!("rem {MARK}{version}"),
-        "rem 叫出 PawPeek 桌寵（不用送訊息給 agent）。這個檔案由桌寵自動產生與更新。".to_string(),
-        "rem 想開機自動叫出：Win+R 輸入 shell:startup，把這個檔案的捷徑放進開啟的資料夾。".to_string(),
+        "rem Show the PawPeek desktop pet. Generated and updated by PawPeek.".to_string(),
+        "rem Start at login: Win+R, type shell:startup, put a shortcut to this file there.".to_string(),
         format!("set \"P={p}\""),
         "if exist \"%P%\" goto run".to_string(),
-        "echo 找不到桌寵程式：%P%".to_string(),
-        "echo 插件可能更新過了：先用 Claude Code 或 Copilot 開一次對話，這個檔案會自動更新。".to_string(),
+        "echo PawPeek executable not found: %P%".to_string(),
+        "echo The plugin may have been updated. Start a Claude Code or Copilot chat once and this file will update itself.".to_string(),
         "pause".to_string(),
         "exit /b 1".to_string(),
         ":run".to_string(),
         "\"%P%\" --show".to_string(),
         "if errorlevel 1 pause".to_string(),
         String::new(),
-    ]
-    .join("\r\n")
+    ]);
+    lines.join("\r\n")
 }
 
 /// macOS `.command`（Finder 點兩下會開終端機執行）
@@ -74,11 +92,19 @@ fn recorded(content: &str) -> Option<(String, String)> {
     let version = content.lines().find_map(|l| l.split_once(MARK).map(|(_, v)| v.trim().to_string()))?;
     let exe = content.lines().find_map(|l| {
         if let Some(rest) = l.strip_prefix("set \"P=") {
-            return rest.strip_suffix('"').map(|s| s.replace("%%", "%"));
+            return rest.strip_suffix('"').map(|s| expand_cmd_path(s, std::env::var("USERPROFILE").ok().as_deref()));
         }
         l.strip_prefix("p='")?.strip_suffix('\'').map(|s| s.replace("'\\''", "'"))
     })?;
     Some((version, exe))
+}
+
+/// 把 `set "P=..."` 的值還原成實際路徑：開頭的 `%USERPROFILE%` 換回使用者資料夾、`%%` 換回 `%`
+fn expand_cmd_path(s: &str, userprofile: Option<&str>) -> String {
+    match (s.strip_prefix(USERPROFILE_VAR), userprofile) {
+        (Some(rest), Some(u)) => format!("{}{}", u.trim_end_matches('\\'), rest.replace("%%", "%")),
+        _ => s.replace("%%", "%"),
+    }
 }
 
 /// 自動更新時要不要覆寫既有檔案
@@ -128,10 +154,26 @@ mod tests {
     #[test]
     fn cmd_round_trip() {
         let exe = r"C:\Users\王 小明\100%\.claude\plugins\cache\pawpeek\pawpeek\1.3.17\bin\pawpeek.exe";
-        let out = render_cmd(exe, "1.3.17");
-        assert!(out.contains("\r\n") && !out.starts_with('\u{feff}'));
-        assert!(out.contains(r#"set "P=C:\Users\王 小明\100%%\"#));
-        assert_eq!(recorded(&out), Some(("1.3.17".into(), exe.into())));
+        // 使用者資料夾換成 %USERPROFILE%，整份檔案只剩 ASCII、不切代碼頁
+        let out = render_cmd_with(exe, "1.3.17", Some(r"C:\Users\王 小明"));
+        assert!(out.contains("\r\n") && out.is_ascii() && !out.contains("chcp"));
+        assert!(out.contains(r#"set "P=%USERPROFILE%\100%%\.claude\"#));
+        let line = out.lines().find_map(|l| l.strip_prefix("set \"P=")?.strip_suffix('"')).unwrap();
+        assert_eq!(expand_cmd_path(line, Some(r"C:\Users\王 小明")), exe);
+        // 大小寫不同也算同一個資料夾；只比對完整的資料夾名稱
+        assert!(render_cmd_with(exe, "1", Some(r"c:\users\王 小明\")).contains("%USERPROFILE%\\100"));
+        assert!(!render_cmd_with(exe, "1", Some(r"C:\Users\王 小")).contains("%USERPROFILE%"));
+    }
+
+    #[test]
+    fn cmd_non_ascii_fallback() {
+        let exe = r"D:\工具\pawpeek.exe";
+        let out = render_cmd_with(exe, "1.3.21", Some(r"C:\Users\bob"));
+        assert!(out.contains("chcp 65001 >nul"));
+        assert!(out.lines().filter(|l| !l.is_ascii()).all(|l| l.starts_with("set \"P=")));
+        let out = render_cmd_with(r"D:\tools\pawpeek.exe", "1.3.21", None);
+        assert!(out.is_ascii() && !out.contains("chcp"));
+        assert_eq!(recorded(&out).map(|r| r.1), Some(r"D:\tools\pawpeek.exe".into()));
     }
 
     #[test]
