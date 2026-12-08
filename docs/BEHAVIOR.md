@@ -130,6 +130,8 @@ hook 事件的對應在 `src/hook.rs`，多對話合併在 `src/state.rs`，前�
   - 手動離開：Esc 面板的「👋 離開」或 `/pawpeek:quit`。
   - 手動叫出：`/pawpeek:show` 或在終端機執行 `pawpeek --show`（不用送訊息給 agent、不花 token）。沒在跑就啟動（也解除手動離開）；已經在跑就把寵物叫回來（見 §10）。這樣叫出的寵物沒有對話，會一直留著，直到按 Esc 離開，或之後有對話開始又結束、所有 agent 也都關掉。
   - **啟動檔**：桌寵（正式版）啟動時，在「文件」下的 `.pawpeek/`（與 `.env` 同一層）放一個點兩下就等於 `pawpeek --show` 的檔案：Windows `叫出桌寵.cmd`、macOS `叫出桌寵.command`（其他系統不產生）。給找不到插件執行檔的人（特別是只用 VS Code Copilot 的人）。見 `src/launcher.rs`。
+  - **執行檔位置檔**：同時在 `.pawpeek/` 寫 `pawpeek-path.txt`（第一行執行檔完整路徑、第二行版本，UTF-8；所有系統都寫）。覆寫規則同啟動檔（測試版與 `target/` 底下不寫；不存在、記錄的執行檔不見了、或版本較新才覆寫）。
+  - **斜線指令**（`commands/*.md`）：同時給 sh（bash / zsh / Git Bash）與 PowerShell 兩種寫法，由 agent 依自己的 shell 選一段照抄。先用插件路徑（Claude Code 會代換 `${CLAUDE_PLUGIN_ROOT}`；PowerShell 也看同名環境變數，Windows 用 `bin\pawpeek.exe`），找不到再讀 `pawpeek-path.txt`。VS Code Copilot 不代換 `${CLAUDE_PLUGIN_ROOT}`，靠後者；所以桌寵要先出現過一次（任何對話的 hook 或啟動檔），Copilot 的斜線指令才找得到程式。
     - 內容寫死目前執行檔的完整路徑（Windows 拿掉 `\\?\` 長路徑前綴，`~/.copilot/hooks/pawpeek.json` 也一樣；網路路徑保持原樣）；檔案裡的 `pawpeek-launcher <版本>` 記錄寫入的版本。更新規則同 `~/.copilot/hooks/pawpeek.json`：檔案不存在、記錄的執行檔不見了、或自己的版本比較新才覆寫；同版不同路徑不互相覆蓋；測試版與 `target/` 底下的執行檔不寫。`--setup-copilot` 時一律改寫成指向這次的執行檔。
     - 執行檔不見了（插件更新後舊資料夾被清掉）：印出提示（Windows 停在「按任意鍵」），不叫出寵物；下次任何對話叫醒新版桌寵時檔案會自動更新。
     - Windows：批次檔只用 ASCII（註解與提示訊息為英文，路徑中的使用者資料夾寫成 `%USERPROFILE%`），不切換代碼頁——cmd.exe 邊讀邊跑，檔案含中文又中途 `chcp 65001` 會讀錯行、把註解後半段當指令執行。只有路徑在使用者資料夾以外且含非 ASCII 字元時才加 `chcp 65001`。執行時會短暫出現命令列視窗。macOS：Finder 點兩下會開「終端機」執行，跑完視窗留著（終端機的預設行為）。
@@ -316,7 +318,7 @@ VS Code Copilot 與 Copilot CLI 會載入同一份 `hooks/hooks.json`（Claude �
 **Esc 離開**：
 
 - 標題 `panel.quit_title`，一個「👋 離開」按鈕（`panel.quit`，滑過提示 `panel.quit_hint`）。
-- 按下：讓寵物離開，與 `/pawpeek:quit` 相同（不說告別、立刻結束；之後只有新對話開始 `SessionStart` 或執行 `pawpeek --show` 才會再出現）。Copilot 沒有指令可用，靠這個關閉。
+- 按下：讓寵物離開，與 `/pawpeek:quit` 相同（不說告別、立刻結束；之後只有新對話開始 `SessionStart` 或執行 `pawpeek --show` 才會再出現）。Copilot 也可以用 `/pawpeek:quit`（見 §1.1「斜線指令」）。
 - 只按 Esc 不會離開，一定要點按鈕。
 
 ### 3.6 小寵物（F3）
@@ -485,6 +487,7 @@ VS Code Copilot 與 Copilot CLI 會載入同一份 `hooks/hooks.json`（Claude �
 
 | 日期 | 變更 |
 |------|------|
+| 2026-12-08 | §1.1 斜線指令改為 sh / PowerShell 兩種寫法，修正 Windows VS Code Copilot 執行 `/pawpeek:*` 時呼叫 sh 啟動器（非 `.exe`）、`${CLAUDE_PLUGIN_ROOT}` 未代換而找不到程式；新增 `文件/.pawpeek/pawpeek-path.txt` 記錄執行檔位置供備援；版本 1.3.23 |
 | 2026-12-08 | 新增 §10：診斷紀錄 `文件/.pawpeek/logs/`（正式版也寫、保留 3 天，記啟動 / 結束原因、崩潰、螢幕與視窗變化、畫面回應、睡眠喚醒、前端錯誤）；`--show` 在已執行時改為把寵物叫回來（重新顯示、拉回螢幕、畫面沒回應就重新載入，仍沒回應就重新啟動）；新增 `/pawpeek:show`；版本 1.3.22 |
 | 2026-12-01 | §1.3 內建狐狸外觀重排列：第 4 列（`jumping`）改放打瞌睡、第 5 列（嚴重錯誤）改放頭暈、第 6 列（等待確認）改放愛心、第 8 列（工具出錯）改放趴下；每列格數改為 8、8、8、6、8、6、6、8、8；版本 1.3.20 |
 | 2026-12-01 | §1.1 Windows：寫進 `~/.copilot/hooks/pawpeek.json` 與「叫出桌寵」啟動檔的執行檔路徑拿掉長路徑前綴 `\\?\`（只處理磁碟路徑，網路路徑保持原樣），避免 Windows PowerShell 5.1、cmd、Git Bash 不認得而讓 hook 安靜失效；舊檔在新版啟動時自動重寫；版本 1.3.19 |

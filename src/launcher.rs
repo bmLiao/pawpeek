@@ -145,7 +145,40 @@ pub fn ensure(force: bool) -> Option<PathBuf> {
 }
 
 /// 桌寵啟動時呼叫
-pub fn ensure_auto() { let _ = ensure(false); }
+pub fn ensure_auto() { let _ = ensure(false); ensure_path_file(); }
+
+/// `<文件>/.pawpeek/pawpeek-path.txt`：第一行執行檔完整路徑、第二行版本（UTF-8）。
+/// 斜線指令在 Copilot 裡拿不到插件路徑（`${CLAUDE_PLUGIN_ROOT}` 沒被代換）時，從這裡找執行檔（`commands/*.md`）。
+/// 寫入規則同啟動檔：測試版與 `target/` 底下不寫；檔案不存在、記錄的執行檔不見了、或自己的版本比較新才覆寫。
+pub fn path_file() -> PathBuf { crate::config::app_dir().join("pawpeek-path.txt") }
+
+fn render_path(exe: &str, version: &str) -> String { format!("{exe}\n{version}\n") }
+
+fn should_write_path(existing: Option<&str>, desired: &str, version: &str, exists: impl Fn(&str) -> bool) -> bool {
+    let Some(cur) = existing else { return true };
+    if cur == desired { return false; }
+    let mut lines = cur.lines();
+    match (lines.next(), lines.next()) {
+        (Some(exe), Some(v)) if !exe.trim().is_empty() => {
+            !exists(exe.trim()) || crate::copilot_hooks::parse_version(version) > crate::copilot_hooks::parse_version(v.trim())
+        }
+        _ => true,
+    }
+}
+
+fn ensure_path_file() {
+    if cfg!(debug_assertions) { return; }
+    let Some(exe) = crate::copilot_hooks::current_exe() else { return };
+    if crate::copilot_hooks::is_build_output(&exe) { return; }
+    let path = path_file();
+    let version = env!("CARGO_PKG_VERSION");
+    let desired = render_path(&exe, version);
+    let existing = std::fs::read_to_string(&path).ok();
+    if should_write_path(existing.as_deref(), &desired, version, |p| Path::new(p).is_file()) {
+        if let Some(dir) = path.parent() { let _ = std::fs::create_dir_all(dir); }
+        let _ = std::fs::write(&path, desired);
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -182,6 +215,21 @@ mod tests {
         let out = render_sh(exe, "1.3.17");
         assert!(out.starts_with("#!/bin/sh\n"));
         assert_eq!(recorded(&out), Some(("1.3.17".into(), exe.into())));
+    }
+
+    #[test]
+    fn path_file_rules() {
+        let old = render_path("/a/1.3.21/pawpeek", "1.3.21");
+        let new = render_path(r"C:\Users\王\1.3.22\pawpeek.exe", "1.3.22");
+        assert_eq!(new.lines().next(), Some(r"C:\Users\王\1.3.22\pawpeek.exe"));
+        let yes = |_: &str| true;
+        let no = |_: &str| false;
+        assert!(should_write_path(None, &new, "1.3.22", yes));
+        assert!(!should_write_path(Some(&new), &new, "1.3.22", yes));
+        assert!(should_write_path(Some(&old), &new, "1.3.22", yes)); // 版本較新
+        assert!(!should_write_path(Some(&new), &old, "1.3.21", yes)); // 舊版不蓋新版
+        assert!(should_write_path(Some(&new), &old, "1.3.21", no)); // 記錄的執行檔不見了
+        assert!(should_write_path(Some(""), &new, "1.3.22", yes));
     }
 
     #[test]
