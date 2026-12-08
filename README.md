@@ -74,6 +74,10 @@ VS Code Copilot 與 Copilot CLI 可以載入同一個插件，Windows 上已可�
   - 想開機就叫出：Windows 按 Win+R 輸入 `shell:startup`，把 `叫出桌寵.cmd` 的捷徑放進去；macOS 到「系統設定 → 一般 → 登入項目」加入 `叫出桌寵.command`。
   - 也可以在終端機直接執行插件裡的 `bin/pawpeek --show`（Windows：`bin\pawpeek.exe --show`）。
 - 「等你確認」狀態還不支援。
+
+### 寵物不見了？
+
+執行 `/pawpeek:show`（或 `bin/pawpeek --show`）把寵物叫回來。想回報問題時，附上「文件」資料夾裡 `.pawpeek/logs/` 的紀錄檔（只保留最近 3 天），裡面有啟動 / 結束原因、螢幕變化與畫面有沒有回應。
 - VS Code 更新後若跳出「Copilot's new agent runtime uses different formats and locations for some customizations」詢問要不要遷移：清單裡的 `pawpeek.json` 由桌寵自己維護，選忽略即可。
 
 ## 使用
@@ -101,6 +105,7 @@ VS Code Copilot 與 Copilot CLI 可以載入同一個插件，Windows 上已可�
 | `/skin` | 選一張圖匯入成外觀，預覽後確認 |
 | `/set-skin [名稱\|路徑\|default]` | 切換外觀；不帶參數列出可用外觀 |
 | `/quit` | 讓寵物離開 |
+| `/show` | 叫出寵物；程式還在但寵物不見時也能叫回來 |
 
 ### 狀態
 

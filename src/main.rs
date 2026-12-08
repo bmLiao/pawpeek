@@ -217,7 +217,7 @@ fn main() {
     }
 
     // VS Code 內建 Copilot / Copilot CLI：把 hook 寫進 ~/.copilot/hooks/pawpeek.json（見 copilot_hooks.rs）
-    // 手動叫出桌寵（不用送訊息給 agent）：沒在跑就啟動，已經在跑就不動
+    // 手動叫出桌寵（`/pawpeek:show`，不用送訊息給 agent）：沒在跑就啟動；已經在跑就把寵物叫回來（docs/BEHAVIOR.md §10）
     if args.len() >= 2 && args[1] == "--show" {
         if send_cmd(port, br#"{"cmd":"show"}"#) {
             println!("桌寵出來了。");

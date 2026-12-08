@@ -4,6 +4,7 @@
 #[macro_use] extern crate objc;
 
 pub mod agent;
+pub mod applog;
 pub mod assets;
 pub mod bubble;
 pub mod client;

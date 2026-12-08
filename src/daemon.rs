@@ -38,6 +38,12 @@ pub enum UiCommand {
     Greeting,
     Goodbye,
     Quit,
+    /// 外部指令：把寵物叫回來（`pawpeek --show`，docs/BEHAVIOR.md §10）
+    Show,
+    /// `--show` 發現畫面沒有回應時的救回步驟：1 重新載入寵物頁 → 2 再確認一次 → 3 重新啟動程式
+    Revive(u8),
+    /// 每 10 秒：檢查螢幕 / 視窗 / 畫面狀態，有變化才寫診斷紀錄（只記錄，不改行為）
+    Watch,
     /// macOS：定時檢查滑鼠是否在可點範圍內，切換視窗的滑鼠穿透（docs/BEHAVIOR.md §4.1）
     #[cfg(target_os = "macos")]
     MacHitTest,
@@ -78,6 +84,7 @@ fn watch_webview_crash(webview: &wry::WebView, proxy: tao::event_loop::EventLoop
         let fatal = kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED
             || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
             || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE;
+        crate::applog::note(&format!("WebView2 畫面程式失敗 kind={} fatal={fatal}", kind.0));
         if fatal && proxy.send_event(UiCommand::Quit).is_err() {
             std::process::exit(1);
         }
@@ -97,8 +104,17 @@ fn watch_webview_crash(webview: &wry::WebView, proxy: tao::event_loop::EventLoop
 }
 
 pub fn run_daemon(port: u16) -> Result<(), String> {
-    let listener = TcpListener::bind(format!("127.0.0.1:{}", port))
-        .map_err(|_| format!("Port {} already in use", port))?;
+    // 通訊埠被占用時等一下再試（`--show` 重新啟動時，舊的程式正在結束、還沒放開）
+    let mut listener = TcpListener::bind(format!("127.0.0.1:{}", port));
+    for _ in 0..30 {
+        if listener.is_ok() { break; }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        listener = TcpListener::bind(format!("127.0.0.1:{}", port));
+    }
+    let listener = listener.map_err(|_| format!("Port {} already in use", port))?;
+    crate::applog::install_panic_hook();
+    crate::applog::note(&format!("啟動 v{} {} port={port} exe={}", crate::update::CURRENT_VERSION, std::env::consts::OS,
+        std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default()));
     let state = Arc::new(Mutex::new(StateMachine::new()));
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))] // macOS 的 set_activation_policy 需要 &mut
     let mut event_loop = EventLoopBuilder::<UiCommand>::with_user_event().build();
@@ -110,10 +126,10 @@ pub fn run_daemon(port: u16) -> Result<(), String> {
         let ui = match cmd {
             "import_skin" => UiCommand::ImportSkin,
             "reload_skin" => UiCommand::ReloadSkin,
-            // `pawpeek --show`：只是把桌寵叫出來（沒在跑時由 send_cmd 啟動），已經在跑就什麼都不做
-            "show" => return,
+            // `pawpeek --show`：沒在跑時由 send_cmd 啟動；已經在跑就把寵物叫回來（重新顯示、拉回螢幕、畫面沒回應就重新載入）
+            "show" => { crate::applog::note("收到 --show"); UiCommand::Show }
             // 手動離開：下次新 session 開始才會再出現
-            "quit" => { mark_manual_quit(); UiCommand::Quit }
+            "quit" => { crate::applog::note("收到 --quit，離開"); mark_manual_quit(); UiCommand::Quit }
             // 測試版限定：`pawpeek --js <程式碼>` 在寵物頁執行 JS（實測面板 / 泡泡用，見 PLUGIN.md）
             c if cfg!(debug_assertions) && c.starts_with("js:") => UiCommand::PetJs(c[3..].to_string()),
             #[cfg(all(debug_assertions, target_os = "macos"))]
@@ -330,6 +346,19 @@ pub fn run_daemon(port: u16) -> Result<(), String> {
                         }
                     }
                 }
+                // 畫面回應檢查（Watch / Show 送出的 ping）
+                if v.get("type").and_then(|t| t.as_str()) == Some("pong") {
+                    if let Some(n) = v.get("seq").and_then(|n| n.as_u64()) {
+                        PONG_SEQ.fetch_max(n, std::sync::atomic::Ordering::SeqCst);
+                    }
+                }
+                // 前端 JS 錯誤：寫進診斷紀錄（每次啟動最多 50 則，避免同一個錯誤洗版）
+                if v.get("type").and_then(|t| t.as_str()) == Some("jsError") {
+                    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+                    if N.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 50 {
+                        crate::applog::note(&format!("前端錯誤：{}", v.get("msg").and_then(|m| m.as_str()).unwrap_or("")));
+                    }
+                }
                 // 測試版：前端的除錯訊息（F1 面板開關等）
                 if v.get("type").and_then(|t| t.as_str()) == Some("debug") {
                     debug_note(&format!("前端：{}", v.get("msg").and_then(|m| m.as_str()).unwrap_or("")));
@@ -359,6 +388,7 @@ pub fn run_daemon(port: u16) -> Result<(), String> {
                 // F1 面板的「讓寵物離開」：和 /pawpeek:quit 相同，下次新對話開始才會再出現
                 if v.get("type").and_then(|t| t.as_str()) == Some("quit") {
                     debug_note("收到 quit");
+                    crate::applog::note("面板選「讓寵物離開」，離開");
                     mark_manual_quit();
                     let _ = proxy_ipc.send_event(UiCommand::Quit);
                 }
@@ -472,19 +502,8 @@ pub fn run_daemon(port: u16) -> Result<(), String> {
       }}
     }
 
-    // 顯示視窗。macOS：tao 的 set_visible(true) 是 makeKeyAndOrderFront（會取得焦點），
-    // 改用 orderFrontRegardless：只放到最上層、不搶焦點；點寵物時才取得焦點（之後快捷鍵可用）
-    #[cfg(not(target_os = "macos"))]
-    { let w = window.lock().unwrap(); w.set_visible(true); }
-    #[cfg(target_os = "macos")]
-    { use tao::platform::macos::WindowExtMacOS;
-      let w = window.lock().unwrap();
-      let ns: *mut std::ffi::c_void = w.ns_window();
-      if ns.is_null() { w.set_visible(true); } else { unsafe {
-        let win: &objc::runtime::Object = &*(ns as *const objc::runtime::Object);
-        let _: () = objc::msg_send![win, orderFrontRegardless];
-      }}
-    }
+    // 顯示視窗（不搶焦點，見 show_window）
+    show_window(&window.lock().unwrap());
     // 啟動時用 WS_EX_NOACTIVATE 避免搶焦點；顯示後拿掉，之後點桌寵就照系統預設取得焦點
     #[cfg(target_os = "windows")]
     {
@@ -571,6 +590,26 @@ pub fn run_daemon(port: u16) -> Result<(), String> {
         }
     });
 
+    // 診斷：每 10 秒檢查一次螢幕 / 視窗 / 畫面狀態（docs/BEHAVIOR.md §10）；
+    // 執行緒醒來時發現時間跳很多，代表系統睡眠過（或卡住）
+    {
+        let p = proxy.clone();
+        std::thread::spawn(move || {
+            let mut prev = std::time::SystemTime::now();
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(10));
+                let now = std::time::SystemTime::now();
+                let gap = now.duration_since(prev).map(|d| d.as_secs()).unwrap_or(0);
+                if gap > 40 { crate::applog::note(&format!("暫停了約 {gap} 秒才醒來（系統睡眠 / 喚醒或很忙）")); }
+                prev = now;
+                if p.send_event(UiCommand::Watch).is_err() { break; }
+            }
+        });
+    }
+    let mut watch_prev = String::new();
+    let mut ping_sent: u64 = 0;
+    let mut unresponsive = false;
+
     // Event loop
     let mut last_state: Option<LightState> = None;
     let mut last_confirm: Option<String> = None;
@@ -600,6 +639,7 @@ pub fn run_daemon(port: u16) -> Result<(), String> {
             if exit_at.is_none() { exit_at = Some(std::time::Instant::now()); }
             let deadline = exit_at.unwrap() + std::time::Duration::from_secs(2);
             if std::time::Instant::now() >= deadline {
+                crate::applog::note("沒有對話了，離開");
                 *control_flow = ControlFlow::Exit; return;
             }
             *control_flow = ControlFlow::WaitUntil(deadline);
@@ -709,6 +749,66 @@ pub fn run_daemon(port: u16) -> Result<(), String> {
                     }
                 }
                 UiCommand::Quit => *control_flow = ControlFlow::Exit,
+                UiCommand::Watch => {
+                    if let Ok(w) = window.lock() {
+                        let (sig, detail) = window_diag(&w);
+                        if sig != watch_prev {
+                            crate::applog::note(&format!("狀態：{detail}"));
+                            watch_prev = sig;
+                        }
+                    }
+                    // 上一次的 ping 到現在（10 秒）都沒回 → 畫面沒有回應；只在變化時記一筆
+                    let answered = PONG_SEQ.load(std::sync::atomic::Ordering::SeqCst) >= ping_sent;
+                    if !answered && !unresponsive { crate::applog::note("畫面沒有回應（10 秒內沒回 ping）"); unresponsive = true; }
+                    if answered && unresponsive { crate::applog::note("畫面恢復回應"); unresponsive = false; }
+                    if answered {
+                        ping_sent = PING_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                        if let Some(ref wv) = webview { let _ = wv.evaluate_script(&ping_js(ping_sent)); }
+                    }
+                }
+                UiCommand::Show => {
+                    if let Ok(w) = window.lock() {
+                        crate::applog::note(&format!("--show 前：{}", window_diag(&w).1));
+                        // 重新顯示、放到最上層（不搶焦點）
+                        show_window(&w);
+                        w.set_always_on_top(true);
+                        // 不在任何螢幕上 → 移到作用中視窗旁 / 主螢幕中央（畫面沒回應時前端的 center 流程也跑不了，直接在這裡搬）
+                        let r = content_rect(&w);
+                        if !on_any_monitor(&w, r.x + r.w / 2, r.y + r.h / 2) {
+                            let (tx, ty) = home_spot_for(&w, active_window_rect(), (r.w, r.h));
+                            let out = w.outer_position().unwrap_or_default();
+                            set_window_pos(&w, out.x + tx - r.x, out.y + ty - r.y);
+                            let (ox, oy) = frame_offset(&w);
+                            save_position(tx - ox, ty - oy);
+                            crate::applog::note(&format!("--show：寵物不在任何螢幕上，移到 ({tx}, {ty})"));
+                        }
+                    }
+                    // 確認畫面還活著：2 秒內沒回就進入救回步驟
+                    if let Some(ref wv) = webview { ping_then(wv, &proxy_import, "--show：畫面有回應", 1); }
+                }
+                UiCommand::Revive(1) => {
+                    crate::applog::note("--show：畫面 2 秒內沒回應，重新載入寵物頁");
+                    if let Some(ref wv) = webview {
+                        if let Err(e) = wv.load_url("pet://localhost/") { crate::applog::note(&format!("重新載入失敗：{e}")); }
+                    }
+                    // 新頁面不知道目前狀態：下一次輪詢重新送
+                    last_state = None;
+                    last_confirm = None;
+                    let p = proxy_import.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_secs(3));
+                        let _ = p.send_event(UiCommand::Revive(2));
+                    });
+                }
+                UiCommand::Revive(2) => {
+                    if let Some(ref wv) = webview { ping_then(wv, &proxy_import, "--show：重新載入後恢復", 3); }
+                }
+                UiCommand::Revive(_) => {
+                    // 畫面程式卡死時重新載入也沒用：開一個新的常駐程式（會等這個放開通訊埠），這個結束
+                    crate::applog::note("--show：重新載入後仍沒回應，重新啟動程式");
+                    start_detached_daemon(port);
+                    *control_flow = ControlFlow::Exit;
+                }
                 #[cfg(all(debug_assertions, target_os = "macos"))]
                 UiCommand::Snapshot(path) => { if let Some(ref wv) = webview { snapshot_webview(wv, &path); } }
                 #[cfg(target_os = "macos")]
@@ -717,9 +817,16 @@ pub fn run_daemon(port: u16) -> Result<(), String> {
                     if let Ok(w) = window.lock() { mac_update_mouse_passthrough(&w, rects.as_deref()); }
                 }
             },
-            Event::WindowEvent { event: tao::event::WindowEvent::CloseRequested, .. } => *control_flow = ControlFlow::Exit,
+            Event::WindowEvent { event: tao::event::WindowEvent::CloseRequested, .. } => {
+                crate::applog::note("視窗被要求關閉，離開");
+                *control_flow = ControlFlow::Exit;
+            }
             // 視窗被直接銷毀（未經 CloseRequested）也結束程式
-            Event::WindowEvent { event: tao::event::WindowEvent::Destroyed, .. } => *control_flow = ControlFlow::Exit,
+            Event::WindowEvent { event: tao::event::WindowEvent::Destroyed, .. } => {
+                crate::applog::note("視窗被銷毀，離開");
+                *control_flow = ControlFlow::Exit;
+            }
+            Event::LoopDestroyed => crate::applog::note("結束"),
             _ => {}
         }
     });
@@ -1082,6 +1189,82 @@ fn download_skin(proxy: &tao::event_loop::EventLoopProxy<UiCommand>, msgs: &Mess
         Err(crate::skin::DownloadError::Network) => bubble(msgs.text("skin.network_error"), 4000),
     }
 }
+
+/// 畫面回應檢查的序號：送出的 ping / 前端回的 pong（最大值）
+static PING_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static PONG_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn ping_js(seq: u64) -> String {
+    format!("window.ipc.postMessage(JSON.stringify({{type:'pong',seq:{seq}}}))")
+}
+
+/// 送 ping 給畫面；2 秒內有回就記 `ok_note`，沒回就送 `Revive(next)`
+fn ping_then(wv: &wry::WebView, proxy: &tao::event_loop::EventLoopProxy<UiCommand>, ok_note: &'static str, next: u8) {
+    let seq = PING_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    let _ = wv.evaluate_script(&ping_js(seq));
+    let p = proxy.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        if PONG_SEQ.load(std::sync::atomic::Ordering::SeqCst) >= seq {
+            crate::applog::note(ok_note);
+        } else {
+            let _ = p.send_event(UiCommand::Revive(next));
+        }
+    });
+}
+
+/// 顯示視窗。macOS：tao 的 set_visible(true) 是 makeKeyAndOrderFront（會取得焦點），
+/// 改用 orderFrontRegardless：只放到最上層、不搶焦點；點寵物時才取得焦點（之後快捷鍵可用）
+fn show_window(w: &tao::window::Window) {
+    #[cfg(not(target_os = "macos"))]
+    w.set_visible(true);
+    #[cfg(target_os = "macos")]
+    { use tao::platform::macos::WindowExtMacOS;
+      let ns: *mut std::ffi::c_void = w.ns_window();
+      if ns.is_null() { w.set_visible(true); } else { unsafe {
+        let win: &objc::runtime::Object = &*(ns as *const objc::runtime::Object);
+        let _: () = objc::msg_send![win, orderFrontRegardless];
+      }}
+    }
+}
+
+/// 診斷用的視窗狀態：(用來比對有沒有變化的摘要, 完整描述)。摘要不含視窗位置，拖曳不會一直記
+fn window_diag(w: &tao::window::Window) -> (String, String) {
+    let monitors: Vec<String> = w.available_monitors().map(|m| {
+        let (p, s) = (m.position(), m.size());
+        format!("{}x{}@{},{}", s.width, s.height, p.x, p.y)
+    }).collect();
+    let r = content_rect(w);
+    let on_screen = on_any_monitor(w, r.x + r.w / 2, r.y + r.h / 2);
+    let sig = format!("螢幕 [{}] 在螢幕上={on_screen} 顯示={}{}", monitors.join(" "), w.is_visible(), platform_window_diag(w));
+    (sig.clone(), format!("{sig} 視窗 {},{} {}x{}", r.x, r.y, r.w, r.h))
+}
+
+/// macOS：在不在目前的桌面（Spaces）、有沒有被完全遮住、視窗層級、透明度
+#[cfg(target_os = "macos")]
+fn platform_window_diag(w: &tao::window::Window) -> String {
+    use tao::platform::macos::WindowExtMacOS;
+    let ns = w.ns_window() as *mut objc::runtime::Object;
+    if ns.is_null() { return String::new(); }
+    unsafe {
+        let active: objc::runtime::BOOL = objc::msg_send![ns, isOnActiveSpace];
+        let occ: usize = objc::msg_send![ns, occlusionState];
+        let level: isize = objc::msg_send![ns, level];
+        let alpha: f64 = objc::msg_send![ns, alphaValue];
+        format!(" 目前桌面={} 沒被遮住={} level={level} alpha={alpha}", active == objc::runtime::YES, occ & 2 != 0)
+    }
+}
+
+/// Windows：是否被縮小（寵物不該被縮小，出現就是異常）
+#[cfg(target_os = "windows")]
+fn platform_window_diag(w: &tao::window::Window) -> String {
+    use tao::platform::windows::WindowExtWindows;
+    extern "system" { fn IsIconic(hwnd: isize) -> i32; }
+    format!(" 縮小={}", unsafe { IsIconic(w.hwnd() as isize) } != 0)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn platform_window_diag(_w: &tao::window::Window) -> String { String::new() }
 
 /// 依作用中視窗計算寵物（不含泡泡）左上角，見 `bubble::home_spot`
 fn home_spot_for(w: &tao::window::Window, active: Option<crate::bubble::Rect>, base: (i32, i32)) -> (i32, i32) {

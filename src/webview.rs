@@ -99,6 +99,10 @@ function keyName(e) {{
 // 測試版（debug build）把除錯訊息送給主程式記到 pet-debug.log；正式版不送
 var PET_DEBUG = {pet_debug};
 function dbg(msg) {{ if (PET_DEBUG) window.ipc.postMessage(JSON.stringify({{type:'debug', msg: String(msg)}})); }}
+// 前端錯誤一律送給主程式寫進診斷紀錄（docs/BEHAVIOR.md §10）
+function reportError(msg) {{ try {{ window.ipc.postMessage(JSON.stringify({{type:'jsError', msg: String(msg)}})); }} catch (e) {{}} }}
+window.addEventListener('error', function(e) {{ reportError((e.message || 'error') + ' @' + (e.lineno || '?') + ':' + (e.colno || '?')); }});
+window.addEventListener('unhandledrejection', function(e) {{ reportError('unhandledrejection: ' + (e.reason && e.reason.stack || e.reason)); }});
 // 提示文字（來自 文件/.pawpeek/messages.json）
 var MSG = {messages_js};
 function M(group, key) {{ var g = MSG[group]; return (g && typeof g[key] === 'string') ? g[key] : ''; }}
