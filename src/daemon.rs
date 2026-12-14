@@ -307,7 +307,6 @@ pub fn run_daemon(port: u16) -> Result<(), String> {
         .with_ipc_handler(move |msg| {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(msg.body()) {
                 if v.get("type").and_then(|t| t.as_str()) == Some("savePos") {
-                    *DRAG_CURSOR.lock().unwrap() = None;
                     if let Ok(w) = drag_win.lock() {
                         // 存「沒有泡泡時」的位置，重開時寵物才會在同一個地方
                         let (x, y) = match (w.outer_position(), frame_state.get(w.scale_factor())) {
@@ -448,39 +447,20 @@ pub fn run_daemon(port: u16) -> Result<(), String> {
                     }).collect()).unwrap_or_default();
                     if let Ok(w) = drag_win.lock() { set_hit_region(&w, &rects); }
                 }
-                // 拖曳：按下時記原生游標位置，之後每則 move 依原生游標的位移移動視窗（docs/BEHAVIOR.md §4）。
-                // 前端的 dx/dy 是 CSS 像素，縮放不是 100% 時與實體像素不同，只在拿不到原生游標時備用
-                if v.get("type").and_then(|t| t.as_str()) == Some("dragStart") {
-                    *DRAG_CURSOR.lock().unwrap() = native_cursor();
-                }
+                // 拖曳：把按住的那一點（ax, ay：目前在視窗內的 CSS 像素）放回原生游標底下（docs/BEHAVIOR.md §4）。
+                // 每次用絕對位置算：不累積誤差（macOS 設定位置會對齊整數點，累加位移會越拖越偏），
+                // 跨到縮放比例不同的螢幕、泡泡出現改變視窗大小也不會跳開。前端的 dx/dy 只在拿不到原生游標時備用
                 if v.get("type").and_then(|t| t.as_str()) == Some("move") {
                     if let Ok(w) = drag_win.lock() {
-                        // Windows：把按住的那一點（ax, ay：目前在視窗內的 CSS 像素）放回游標底下。
-                        // 跨到縮放比例不同的螢幕時 Windows 會自動改視窗大小與位置，用位移累加會跳開，絕對位置不會
-                        #[cfg(target_os = "windows")]
-                        if let (Some(c), Some(ax), Some(ay)) = (native_cursor(), v.get("ax").and_then(|x| x.as_f64()), v.get("ay").and_then(|x| x.as_f64())) {
-                            // 移過去若換了縮放比例（Windows 已重設大小 / 位置），用新的比例再對一次
-                            for _ in 0..2 {
+                        let anchor = (v.get("ax").and_then(|x| x.as_f64()), v.get("ay").and_then(|x| x.as_f64()));
+                        match (native_cursor(), anchor) {
+                            (Some(c), (Some(ax), Some(ay))) => place_under_cursor(&w, c, ax, ay),
+                            _ => {
+                                let dx = v.get("dx").and_then(|d| d.as_f64()).unwrap_or(0.0);
+                                let dy = v.get("dy").and_then(|d| d.as_f64()).unwrap_or(0.0);
                                 let sf = w.scale_factor();
-                                let (ox, oy) = frame_offset(&w);
-                                set_window_pos(&w, (c.0 - ax * sf).round() as i32 - ox, (c.1 - ay * sf).round() as i32 - oy);
-                                if w.scale_factor() == sf { break; }
-                            }
-                            return;
-                        }
-                        let mut last = DRAG_CURSOR.lock().unwrap();
-                        match (native_cursor(), *last) {
-                            (Some(now), Some(prev)) => {
-                                move_window_by(&w, now.0 - prev.0, now.1 - prev.1);
-                                *last = Some(now);
-                            }
-                            // 沒收到 dragStart：從現在開始算
-                            (Some(now), None) => *last = Some(now),
-                            (None, _) => {
-                                let dx = v.get("dx").and_then(|d| d.as_i64()).unwrap_or(0) as i32;
-                                let dy = v.get("dy").and_then(|d| d.as_i64()).unwrap_or(0) as i32;
                                 let pos = w.outer_position().unwrap_or_default();
-                                set_window_pos(&w, pos.x + dx, pos.y + dy);
+                                set_window_pos(&w, pos.x + (dx * sf).round() as i32, pos.y + (dy * sf).round() as i32);
                             }
                         }
                     }
@@ -1404,9 +1384,6 @@ impl FrameState {
     fn set(&self, base: (i32, i32), below: bool, sf: f64) { self.0.set(Some((base, below, sf))); }
 }
 
-/// 拖曳中上一次的原生游標位置（`native_cursor` 的座標系）；按下時設定、放開（savePos）時清掉
-static DRAG_CURSOR: Mutex<Option<(f64, f64)>> = Mutex::new(None);
-
 /// 原生游標位置。Windows：實體像素（tao 已把程式設為 per-monitor DPI aware，與 `outer_position` 同座標系，
 /// 跨縮放不同的螢幕也連續）。macOS：點（Cocoa 螢幕座標，左下為原點；各螢幕單位一致）。
 #[cfg(target_os = "windows")]
@@ -1428,10 +1405,20 @@ fn native_cursor() -> Option<(f64, f64)> {
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn native_cursor() -> Option<(f64, f64)> { None }
 
-/// 依原生游標位移（`native_cursor` 的單位）移動視窗。
-/// macOS 直接在點座標上搬 frame（不經縮放比例換算，跨 Retina / 1x 螢幕也不跳、不累積四捨五入誤差）
+/// 拖曳：把視窗內 (ax, ay)（CSS 像素）那一點放到原生游標 `c`（`native_cursor`）底下
+#[cfg(target_os = "windows")]
+fn place_under_cursor(w: &tao::window::Window, c: (f64, f64), ax: f64, ay: f64) {
+    // 移過去若換了縮放比例（Windows 已重設大小 / 位置），用新的比例再對一次
+    for _ in 0..2 {
+        let sf = w.scale_factor();
+        let (ox, oy) = frame_offset(w);
+        set_window_pos(w, (c.0 - ax * sf).round() as i32 - ox, (c.1 - ay * sf).round() as i32 - oy);
+        if w.scale_factor() == sf { break; }
+    }
+}
+/// macOS：直接在點座標上算 frame（CSS 像素 = 點；不經縮放比例換算，跨 Retina / 1x 螢幕單位一致）
 #[cfg(target_os = "macos")]
-fn move_window_by(w: &tao::window::Window, dx: f64, dy: f64) {
+fn place_under_cursor(w: &tao::window::Window, c: (f64, f64), ax: f64, ay: f64) {
     use tao::platform::macos::WindowExtMacOS;
     #[repr(C)]
     #[derive(Clone, Copy)]
@@ -1441,16 +1428,13 @@ fn move_window_by(w: &tao::window::Window, dx: f64, dy: f64) {
     unsafe {
         let win: &objc::runtime::Object = &*(ns as *const objc::runtime::Object);
         let f: CgRect = objc::msg_send![win, frame];
-        // 兩者都是左下為原點，y 往上，位移直接相加
-        let rect = CgRect { x: f.x + dx, y: f.y + dy, ..f };
+        // Cocoa 座標左下為原點、y 往上：視窗頂端 = 游標 y + ay
+        let rect = CgRect { x: c.0 - ax, y: c.1 + ay - f.h, ..f };
         let _: () = objc::msg_send![win, setFrame: rect display: true];
     }
 }
-#[cfg(not(target_os = "macos"))]
-fn move_window_by(w: &tao::window::Window, dx: f64, dy: f64) {
-    let pos = w.outer_position().unwrap_or_default();
-    set_window_pos(w, pos.x + dx.round() as i32, pos.y + dy.round() as i32);
-}
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn place_under_cursor(_w: &tao::window::Window, _c: (f64, f64), _ax: f64, _ay: f64) {}
 
 /// Windows：同步把視窗放到置頂層最上面（不移動、不改大小、不搶焦點）。
 /// tao 的 `set_always_on_top(true)` 在旗標本來就是 true 時不會呼叫 SetWindowPos，救不回被蓋掉的置頂
