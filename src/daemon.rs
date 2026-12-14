@@ -264,7 +264,7 @@ pub fn run_daemon(port: u16) -> Result<(), String> {
     let proxy_ipc = proxy.clone();
     let state_ipc = Arc::clone(&state);
     // 泡泡展開狀態：(沒有泡泡時的視窗大小（實體像素）, 泡泡是否在寵物下方)
-    let frame_state: std::cell::Cell<Option<((i32, i32), bool)>> = std::cell::Cell::new(None);
+    let frame_state = FrameState::default();
     // macOS 可點範圍（視窗內 CSS 像素 = 點）；還沒收到前端回報時是 None（整個視窗可點）
     #[cfg(target_os = "macos")]
     let mac_hit: Arc<Mutex<Option<Vec<[f64; 4]>>>> = Arc::new(Mutex::new(None));
@@ -310,7 +310,7 @@ pub fn run_daemon(port: u16) -> Result<(), String> {
                     *DRAG_CURSOR.lock().unwrap() = None;
                     if let Ok(w) = drag_win.lock() {
                         // 存「沒有泡泡時」的位置，重開時寵物才會在同一個地方
-                        let (x, y) = match (w.outer_position(), frame_state.get()) {
+                        let (x, y) = match (w.outer_position(), frame_state.get(w.scale_factor())) {
                             (Ok(_), Some((base, below))) => {
                                 let (x, y) = crate::bubble::base_origin(content_rect(&w), base, below);
                                 let (ox, oy) = frame_offset(&w);
@@ -328,7 +328,7 @@ pub fn run_daemon(port: u16) -> Result<(), String> {
                         {
                             let active = active_window_rect();
                             let cur = content_rect(&w);
-                            let (mut base, below) = frame_state.get().unwrap_or(((cur.w, cur.h), false));
+                            let (mut base, below) = frame_state.get(w.scale_factor()).unwrap_or(((cur.w, cur.h), false));
                             // 跨到縮放比例不同的螢幕時視窗大小會變 → 換算寵物大小後再對一次位置
                             for _ in 0..2 {
                                 let sf = w.scale_factor();
@@ -342,7 +342,7 @@ pub fn run_daemon(port: u16) -> Result<(), String> {
                                 if nsf == sf { break; }
                                 let k = nsf / sf;
                                 base = ((base.0 as f64 * k).round() as i32, (base.1 as f64 * k).round() as i32);
-                                frame_state.set(Some((base, below)));
+                                frame_state.set(base, below, nsf);
                             }
                         }
                     }
@@ -415,10 +415,10 @@ pub fn run_daemon(port: u16) -> Result<(), String> {
                         let px = |x: f64| (x * sf).round() as i32;
                         // 一律用內容區（inner）計算：外框可能含看不見的邊框，混用會讓寵物每次縮放都往右下偏
                         let cur = content_rect(&win);
-                        let (old_base, below) = frame_state.get().unwrap_or(((cur.w, cur.h), false));
+                        let (old_base, below) = frame_state.get(sf).unwrap_or(((cur.w, cur.h), false));
                         let screen_top = win.current_monitor().map(|m| m.position().y).unwrap_or(i32::MIN / 2);
                         let f = crate::bubble::next_frame(cur, old_base, below, (px(bw), px(bh)), (px(w), px(h)), screen_top);
-                        frame_state.set(Some(((px(bw), px(bh)), f.below)));
+                        frame_state.set((px(bw), px(bh)), f.below, sf);
                         if f.below != below {
                             let _ = proxy_ipc.send_event(UiCommand::PetJs(format!("setBubbleSide({})", f.below)));
                         }
@@ -455,6 +455,19 @@ pub fn run_daemon(port: u16) -> Result<(), String> {
                 }
                 if v.get("type").and_then(|t| t.as_str()) == Some("move") {
                     if let Ok(w) = drag_win.lock() {
+                        // Windows：把按住的那一點（ax, ay：目前在視窗內的 CSS 像素）放回游標底下。
+                        // 跨到縮放比例不同的螢幕時 Windows 會自動改視窗大小與位置，用位移累加會跳開，絕對位置不會
+                        #[cfg(target_os = "windows")]
+                        if let (Some(c), Some(ax), Some(ay)) = (native_cursor(), v.get("ax").and_then(|x| x.as_f64()), v.get("ay").and_then(|x| x.as_f64())) {
+                            // 移過去若換了縮放比例（Windows 已重設大小 / 位置），用新的比例再對一次
+                            for _ in 0..2 {
+                                let sf = w.scale_factor();
+                                let (ox, oy) = frame_offset(&w);
+                                set_window_pos(&w, (c.0 - ax * sf).round() as i32 - ox, (c.1 - ay * sf).round() as i32 - oy);
+                                if w.scale_factor() == sf { break; }
+                            }
+                            return;
+                        }
                         let mut last = DRAG_CURSOR.lock().unwrap();
                         match (native_cursor(), *last) {
                             (Some(now), Some(prev)) => {
@@ -839,6 +852,14 @@ pub fn run_daemon(port: u16) -> Result<(), String> {
                     if let Ok(w) = window.lock() { mac_update_mouse_passthrough(&w, rects.as_deref()); }
                 }
             },
+            // Windows：換到縮放比例不同的螢幕 → 視窗形狀（實體像素）是用舊比例算的，還原整個視窗並請前端重新回報矩形
+            #[cfg(target_os = "windows")]
+            Event::WindowEvent { event: tao::event::WindowEvent::ScaleFactorChanged { scale_factor, .. }, .. } => {
+                // 這個事件是在 SetWindowPos 裡同步送來的，拖曳時 IPC 處理正拿著視窗鎖：不能等鎖、也不在這裡呼叫 WebView，排進佇列
+                if let Ok(w) = window.try_lock() { set_hit_region(&w, &[]); }
+                let _ = proxy.send_event(UiCommand::PetJs("window.__lastHit='';".into()));
+                crate::applog::note(&format!("縮放比例變成 {scale_factor}"));
+            }
             Event::WindowEvent { event: tao::event::WindowEvent::CloseRequested, .. } => {
                 crate::applog::note("視窗被要求關閉，離開");
                 *control_flow = ControlFlow::Exit;
@@ -1368,6 +1389,21 @@ fn content_rect(w: &tao::window::Window) -> crate::bubble::Rect {
 /// macOS：tao 的 `set_outer_position` / `set_inner_size` 是排進主執行緒佇列「稍後」才執行，
 /// 但 `outer_position` 等讀取是立即的 → 拖曳、泡泡 / 面板改大小接連發生時會讀到舊位置，寵物上下飄移。
 /// 所以 macOS 改成當下同步設定。
+/// 沒有泡泡時的寵物視窗大小（實體像素）與泡泡方向，連同記錄時的縮放比例。
+/// 讀取時換算成視窗目前的比例：拖到縮放比例不同的螢幕（Retina ↔ 1x、Windows 100% ↔ 150%）後，
+/// 用舊比例的大小算「寵物在視窗裡的哪裡」會差一截，泡泡出現 / 消失或存位置時寵物就會跳
+#[derive(Default)]
+struct FrameState(std::cell::Cell<Option<((i32, i32), bool, f64)>>);
+impl FrameState {
+    fn get(&self, sf: f64) -> Option<((i32, i32), bool)> {
+        self.0.get().map(|((w, h), below, s0)| {
+            let k = if s0 > 0.0 { sf / s0 } else { 1.0 };
+            (((w as f64 * k).round() as i32, (h as f64 * k).round() as i32), below)
+        })
+    }
+    fn set(&self, base: (i32, i32), below: bool, sf: f64) { self.0.set(Some((base, below, sf))); }
+}
+
 /// 拖曳中上一次的原生游標位置（`native_cursor` 的座標系）；按下時設定、放開（savePos）時清掉
 static DRAG_CURSOR: Mutex<Option<(f64, f64)>> = Mutex::new(None);
 

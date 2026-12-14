@@ -364,9 +364,11 @@ VS Code Copilot 與 Copilot CLI 會載入同一份 `hooks/hooks.json`（Claude �
 - **放開**：拖曳動作**完整播完這一輪**才回待機，回待機不說話；拖曳台詞隨之淡出。
 - Claude 狀態在拖曳中改變（例如開始工作）：直接切到新狀態，拖曳結束。
 - **兩個平台走同一套拖曳**（前端 `mousedown` 送 `dragStart`、`mousemove` 送 `move` → 原生端移動視窗；放開送 `savePos` 記住位置）。
-  - **視窗跟著原生游標移動**：`dragStart` 時原生端記下游標位置，之後每則 `move` 讀目前的原生游標，把與上一次的位移加到視窗目前位置（`src/daemon.rs` `native_cursor`、`move_window_by`）；`savePos` 時清掉。前端算的 `dx/dy` 是 CSS 像素，只用來判斷方向、是否算拖曳（>2px），不拿來移動視窗（拿不到原生游標時才備用）。
-    - 這樣縮放不是 100% 的螢幕（Windows 125% / 150%、macOS Retina）也完整跟上滑鼠，在縮放不同的螢幕之間拖也不會跳；用位移而非「起點 + 總位移」，是因為拖曳中泡泡出現 / 改大小會移動視窗。
-    - Windows：`GetCursorPos`（實體像素；tao 已把程式設為 per-monitor DPI aware，與視窗位置同座標系）。macOS：`NSEvent mouseLocation`（點），直接在點座標上搬視窗 frame，不經縮放比例換算。
+  - **視窗跟著原生游標移動**（`src/daemon.rs` `native_cursor`）：前端算的 `dx/dy` 是 CSS 像素，只用來判斷方向、是否算拖曳（>2px），不拿來移動視窗（拿不到原生游標時才備用）。縮放不是 100% 的螢幕（Windows 125% / 150%、macOS Retina）也完整跟上滑鼠。
+    - **Windows：按住的點固定在游標底下**。按下時前端記下按在寵物上的哪一點（相對寵物左上角，CSS 像素），每則 `move` 帶上這一點目前在視窗內的位置（`ax/ay`；泡泡出現 / 消失會改變寵物在視窗內的位置，每次重算）；原生端把視窗放在 `GetCursorPos`（實體像素，tao 已設 per-monitor DPI aware）− 這一點 × 縮放比例。跨到縮放比例不同的螢幕時，Windows 會自動改視窗大小與位置，用絕對位置才不會跳開；移過去縮放比例變了就用新比例再對一次。
+    - Windows 換縮放比例後，視窗形狀（§4.1）先還原成整個視窗，請前端重新回報矩形，用新比例重裁。
+    - **macOS：依游標位移搬視窗**。`dragStart` 記下 `NSEvent mouseLocation`（點），每則 `move` 把與上一次的位移加到視窗 frame（`move_window_by`），直接在點座標上搬、不經縮放比例換算；macOS 換螢幕不會改視窗的點大小，不會跳。`savePos` 時清掉。
+  - **換到縮放比例不同的螢幕後位置不跳**（兩個平台）：寵物（不含泡泡）的視窗大小以實體像素記，連同當時的縮放比例（`src/daemon.rs` `FrameState`），讀取時換算成目前的比例。否則 Retina ↔ 1x、Windows 100% ↔ 150% 之間拖過去後，泡泡出現 / 消失重算視窗位置、放開存位置時會用舊大小算寵物在視窗裡的位置，寵物會跳一截。
     - 不用 tao 的 `drag_window()`：Windows 會進入系統移動迴圈，網頁收不到 mouseup，拖曳動畫與單擊判斷會壞。
   - macOS 不用系統的「拖曳視窗背景」（`setMovableByWindowBackground` 關掉）：系統拖曳會把視窗頂端擋在選單列下方，寵物拉不到螢幕上方。改由程式設定位置，並把視窗的 `constrainFrameRect:toScreen:` 換成原樣回傳（`mac_disable_frame_constraint`；AppKit 程式設定位置時也會呼叫它，預設只限制頂端、不限制底部），上下都能拖出螢幕邊緣。
   - macOS 視窗沒焦點時第一下點擊預設只用來取得焦點、不傳進網頁（要點兩次才能拖）→ WebView 設 `with_accept_first_mouse(true)`，第一下就能拖曳 / 單擊。
@@ -491,6 +493,7 @@ VS Code Copilot 與 Copilot CLI 會載入同一份 `hooks/hooks.json`（Claude �
 
 | 日期 | 變更 |
 |------|------|
+| 2026-12-14 | §4 Windows 拖曳改為「按住的點固定在游標底下」（原生游標 − 按住點 × 縮放比例），修正跨到縮放比例不同的螢幕時寵物跳離滑鼠；換縮放比例後重新裁切視窗形狀；寵物視窗大小連同縮放比例記錄、讀取時換算，修正兩個平台換螢幕後泡泡出現 / 消失時寵物跳位置；版本 1.3.25 |
 | 2026-12-14 | §4 拖曳改為視窗跟著原生游標移動（Windows `GetCursorPos`、macOS `mouseLocation`），修正 Windows 縮放 125% / 150% 時寵物跟不上滑鼠、在縮放不同的螢幕間拖曳會跳；§4 / §10 Windows 顯示後與 `--show` 同步重設置頂，每 10 秒檢查置頂旗標、掉了補回並記錄；版本 1.3.24 |
 | 2026-12-08 | §1.1 斜線指令改為 sh / PowerShell 兩種寫法，修正 Windows VS Code Copilot 執行 `/pawpeek:*` 時呼叫 sh 啟動器（非 `.exe`）、`${CLAUDE_PLUGIN_ROOT}` 未代換而找不到程式；新增 `文件/.pawpeek/pawpeek-path.txt` 記錄執行檔位置供備援；版本 1.3.23 |
 | 2026-12-08 | 新增 §10：診斷紀錄 `文件/.pawpeek/logs/`（正式版也寫、保留 3 天，記啟動 / 結束原因、崩潰、螢幕與視窗變化、畫面回應、睡眠喚醒、前端錯誤）；`--show` 在已執行時改為把寵物叫回來（重新顯示、拉回螢幕、畫面沒回應就重新載入，仍沒回應就重新啟動）；新增 `/pawpeek:show`；版本 1.3.22 |

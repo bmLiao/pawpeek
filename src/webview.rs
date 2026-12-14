@@ -609,7 +609,7 @@ window.toggleQuiet = function() {
 // --- 拖曳：按住超過 PRESS_MS 或開始移動就進入拖曳；比這短就放開算單擊 ---
 var PRESS_MS = 150;
 var mouseDown = false, dragHeld = false, wasDrag = false, skipClick = false, pressTimer = null;
-var startX = 0, startY = 0, lastMove = 0;
+var startX = 0, startY = 0, lastMove = 0, grabX = 0, grabY = 0;
 function startDrag() {
   clearTimeout(pressTimer); pressTimer = null;
   if (!mouseDown || dragHeld) return;
@@ -642,6 +642,9 @@ document.body.addEventListener('mousedown', function(e) {
   if (!inHitArea(e)) return;
   mouseDown = true; wasDrag = false; skipClick = false;
   startX = e.screenX; startY = e.screenY; lastMove = 0;
+  // 按住的是寵物上的哪一點（相對寵物左上角，CSS 像素）：Windows 原生端把這一點放回游標底下
+  var pr = pet.getBoundingClientRect();
+  grabX = e.clientX - pr.left; grabY = e.clientY - pr.top;
   // 原生端記下游標起點；視窗跟著原生游標移動（dx/dy 是 CSS 像素，只用來判斷方向 / 是否拖曳）
   window.ipc.postMessage(JSON.stringify({type:'dragStart'}));
   pressTimer = setTimeout(startDrag, PRESS_MS);
@@ -654,7 +657,9 @@ window.addEventListener('mousemove', function(e) {
   var dx = e.screenX - startX, dy = e.screenY - startY;
   if (Math.abs(dx) > 2 || Math.abs(dy) > 2) { wasDrag = true; startDrag(); }
   trackDragDir(dx);
-  window.ipc.postMessage(JSON.stringify({type:'move',dx:dx,dy:dy}));
+  // ax/ay：按住的點目前在視窗內的位置（泡泡出現 / 消失時寵物在視窗內的位置會變，每次重算）
+  var pr = pet.getBoundingClientRect();
+  window.ipc.postMessage(JSON.stringify({type:'move',dx:dx,dy:dy,ax:pr.left + grabX,ay:pr.top + grabY}));
   startX = e.screenX; startY = e.screenY;
 });
 window.addEventListener('mouseup', function() {
