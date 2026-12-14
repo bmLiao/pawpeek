@@ -642,6 +642,8 @@ document.body.addEventListener('mousedown', function(e) {
   if (!inHitArea(e)) return;
   mouseDown = true; wasDrag = false; skipClick = false;
   startX = e.screenX; startY = e.screenY; lastMove = 0;
+  // 原生端記下游標起點；視窗跟著原生游標移動（dx/dy 是 CSS 像素，只用來判斷方向 / 是否拖曳）
+  window.ipc.postMessage(JSON.stringify({type:'dragStart'}));
   pressTimer = setTimeout(startDrag, PRESS_MS);
 });
 window.addEventListener('mousemove', function(e) {

@@ -307,6 +307,7 @@ pub fn run_daemon(port: u16) -> Result<(), String> {
         .with_ipc_handler(move |msg| {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(msg.body()) {
                 if v.get("type").and_then(|t| t.as_str()) == Some("savePos") {
+                    *DRAG_CURSOR.lock().unwrap() = None;
                     if let Ok(w) = drag_win.lock() {
                         // 存「沒有泡泡時」的位置，重開時寵物才會在同一個地方
                         let (x, y) = match (w.outer_position(), frame_state.get()) {
@@ -447,18 +448,28 @@ pub fn run_daemon(port: u16) -> Result<(), String> {
                     }).collect()).unwrap_or_default();
                     if let Ok(w) = drag_win.lock() { set_hit_region(&w, &rects); }
                 }
+                // 拖曳：按下時記原生游標位置，之後每則 move 依原生游標的位移移動視窗（docs/BEHAVIOR.md §4）。
+                // 前端的 dx/dy 是 CSS 像素，縮放不是 100% 時與實體像素不同，只在拿不到原生游標時備用
+                if v.get("type").and_then(|t| t.as_str()) == Some("dragStart") {
+                    *DRAG_CURSOR.lock().unwrap() = native_cursor();
+                }
                 if v.get("type").and_then(|t| t.as_str()) == Some("move") {
-                    let dx = v.get("dx").and_then(|d| d.as_i64()).unwrap_or(0) as i32;
-                    let dy = v.get("dy").and_then(|d| d.as_i64()).unwrap_or(0) as i32;
                     if let Ok(w) = drag_win.lock() {
-                        // macOS：前端送的是 CSS 像素（= 點），要換成實體像素（Retina 為 2 倍）才會跟上滑鼠
-                        #[cfg(target_os = "macos")]
-                        let (dx, dy) = {
-                            let sf = w.scale_factor();
-                            ((dx as f64 * sf).round() as i32, (dy as f64 * sf).round() as i32)
-                        };
-                        let pos = w.outer_position().unwrap_or_default();
-                        set_window_pos(&w, pos.x + dx, pos.y + dy);
+                        let mut last = DRAG_CURSOR.lock().unwrap();
+                        match (native_cursor(), *last) {
+                            (Some(now), Some(prev)) => {
+                                move_window_by(&w, now.0 - prev.0, now.1 - prev.1);
+                                *last = Some(now);
+                            }
+                            // 沒收到 dragStart：從現在開始算
+                            (Some(now), None) => *last = Some(now),
+                            (None, _) => {
+                                let dx = v.get("dx").and_then(|d| d.as_i64()).unwrap_or(0) as i32;
+                                let dy = v.get("dy").and_then(|d| d.as_i64()).unwrap_or(0) as i32;
+                                let pos = w.outer_position().unwrap_or_default();
+                                set_window_pos(&w, pos.x + dx, pos.y + dy);
+                            }
+                        }
                     }
                 }
             }
@@ -514,6 +525,8 @@ pub fn run_daemon(port: u16) -> Result<(), String> {
         }
         let hwnd = window.lock().unwrap().hwnd() as isize;
         unsafe { SetWindowLongPtrW(hwnd, -20, GetWindowLongPtrW(hwnd, -20) & !0x08000000); }
+        // 只靠建立時的 always_on_top 不保險（中間 set_visible 會重寫整個延伸樣式）：顯示後再同步設一次置頂
+        force_topmost(&window.lock().unwrap());
     }
 
     // 啟動提示 + 需要時從 Petdex 下載外觀（稍等頁面載入完成再送氣泡）
@@ -756,6 +769,12 @@ pub fn run_daemon(port: u16) -> Result<(), String> {
                             crate::applog::note(&format!("狀態：{detail}"));
                             watch_prev = sig;
                         }
+                        // Windows：置頂旗標掉了就補回（記一筆，確認是不是真的會掉）
+                        #[cfg(target_os = "windows")]
+                        if w.is_visible() && !is_topmost(&w) {
+                            force_topmost(&w);
+                            crate::applog::note(&format!("置頂掉了，已補回（補回後置頂={}）", is_topmost(&w)));
+                        }
                     }
                     // 上一次的 ping 到現在（10 秒）都沒回 → 畫面沒有回應；只在變化時記一筆
                     let answered = PONG_SEQ.load(std::sync::atomic::Ordering::SeqCst) >= ping_sent;
@@ -771,6 +790,9 @@ pub fn run_daemon(port: u16) -> Result<(), String> {
                         crate::applog::note(&format!("--show 前：{}", window_diag(&w).1));
                         // 重新顯示、放到最上層（不搶焦點）
                         show_window(&w);
+                        #[cfg(target_os = "windows")]
+                        force_topmost(&w);
+                        #[cfg(not(target_os = "windows"))]
                         w.set_always_on_top(true);
                         // 不在任何螢幕上 → 移到作用中視窗旁 / 主螢幕中央（畫面沒回應時前端的 center 流程也跑不了，直接在這裡搬）
                         let r = content_rect(&w);
@@ -1255,12 +1277,12 @@ fn platform_window_diag(w: &tao::window::Window) -> String {
     }
 }
 
-/// Windows：是否被縮小（寵物不該被縮小，出現就是異常）
+/// Windows：是否被縮小（寵物不該被縮小，出現就是異常）、是否置頂（WS_EX_TOPMOST）
 #[cfg(target_os = "windows")]
 fn platform_window_diag(w: &tao::window::Window) -> String {
     use tao::platform::windows::WindowExtWindows;
     extern "system" { fn IsIconic(hwnd: isize) -> i32; }
-    format!(" 縮小={}", unsafe { IsIconic(w.hwnd() as isize) } != 0)
+    format!(" 縮小={} 置頂={}", unsafe { IsIconic(w.hwnd() as isize) } != 0, is_topmost(w))
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -1346,6 +1368,72 @@ fn content_rect(w: &tao::window::Window) -> crate::bubble::Rect {
 /// macOS：tao 的 `set_outer_position` / `set_inner_size` 是排進主執行緒佇列「稍後」才執行，
 /// 但 `outer_position` 等讀取是立即的 → 拖曳、泡泡 / 面板改大小接連發生時會讀到舊位置，寵物上下飄移。
 /// 所以 macOS 改成當下同步設定。
+/// 拖曳中上一次的原生游標位置（`native_cursor` 的座標系）；按下時設定、放開（savePos）時清掉
+static DRAG_CURSOR: Mutex<Option<(f64, f64)>> = Mutex::new(None);
+
+/// 原生游標位置。Windows：實體像素（tao 已把程式設為 per-monitor DPI aware，與 `outer_position` 同座標系，
+/// 跨縮放不同的螢幕也連續）。macOS：點（Cocoa 螢幕座標，左下為原點；各螢幕單位一致）。
+#[cfg(target_os = "windows")]
+fn native_cursor() -> Option<(f64, f64)> {
+    #[repr(C)]
+    struct Point { x: i32, y: i32 }
+    extern "system" { fn GetCursorPos(p: *mut Point) -> i32; }
+    let mut p = Point { x: 0, y: 0 };
+    (unsafe { GetCursorPos(&mut p) } != 0).then(|| (p.x as f64, p.y as f64))
+}
+#[cfg(target_os = "macos")]
+fn native_cursor() -> Option<(f64, f64)> {
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct CgPoint { x: f64, y: f64 }
+    let m: CgPoint = unsafe { objc::msg_send![objc::class!(NSEvent), mouseLocation] };
+    Some((m.x, m.y))
+}
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn native_cursor() -> Option<(f64, f64)> { None }
+
+/// 依原生游標位移（`native_cursor` 的單位）移動視窗。
+/// macOS 直接在點座標上搬 frame（不經縮放比例換算，跨 Retina / 1x 螢幕也不跳、不累積四捨五入誤差）
+#[cfg(target_os = "macos")]
+fn move_window_by(w: &tao::window::Window, dx: f64, dy: f64) {
+    use tao::platform::macos::WindowExtMacOS;
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct CgRect { x: f64, y: f64, w: f64, h: f64 }
+    let ns: *mut std::ffi::c_void = w.ns_window();
+    if ns.is_null() { return; }
+    unsafe {
+        let win: &objc::runtime::Object = &*(ns as *const objc::runtime::Object);
+        let f: CgRect = objc::msg_send![win, frame];
+        // 兩者都是左下為原點，y 往上，位移直接相加
+        let rect = CgRect { x: f.x + dx, y: f.y + dy, ..f };
+        let _: () = objc::msg_send![win, setFrame: rect display: true];
+    }
+}
+#[cfg(not(target_os = "macos"))]
+fn move_window_by(w: &tao::window::Window, dx: f64, dy: f64) {
+    let pos = w.outer_position().unwrap_or_default();
+    set_window_pos(w, pos.x + dx.round() as i32, pos.y + dy.round() as i32);
+}
+
+/// Windows：同步把視窗放到置頂層最上面（不移動、不改大小、不搶焦點）。
+/// tao 的 `set_always_on_top(true)` 在旗標本來就是 true 時不會呼叫 SetWindowPos，救不回被蓋掉的置頂
+#[cfg(target_os = "windows")]
+fn force_topmost(w: &tao::window::Window) {
+    use tao::platform::windows::WindowExtWindows;
+    extern "system" { fn SetWindowPos(hwnd: isize, after: isize, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32; }
+    // HWND_TOPMOST = -1；SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
+    unsafe { SetWindowPos(w.hwnd() as isize, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); }
+}
+
+/// Windows：視窗目前有沒有 WS_EX_TOPMOST
+#[cfg(target_os = "windows")]
+fn is_topmost(w: &tao::window::Window) -> bool {
+    use tao::platform::windows::WindowExtWindows;
+    extern "system" { fn GetWindowLongPtrW(hwnd: isize, index: i32) -> isize; }
+    unsafe { GetWindowLongPtrW(w.hwnd() as isize, -20) & 0x0000_0008 != 0 }
+}
+
 fn set_window_pos(w: &tao::window::Window, x: i32, y: i32) {
     #[cfg(target_os = "macos")]
     { let s = w.outer_size(); mac_set_frame(w, x, y, s.width, s.height); }

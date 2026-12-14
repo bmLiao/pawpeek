@@ -363,15 +363,19 @@ VS Code Copilot 與 Copilot CLI 會載入同一份 `hooks/hooks.json`（Claude �
   - 非待機時：可以移動，但保留原本狀態的動畫與台詞；**轉回待機時若仍按著，直接接上拖曳**。
 - **放開**：拖曳動作**完整播完這一輪**才回待機，回待機不說話；拖曳台詞隨之淡出。
 - Claude 狀態在拖曳中改變（例如開始工作）：直接切到新狀態，拖曳結束。
-- **兩個平台走同一套拖曳**（前端 `mousedown` / `mousemove` → IPC `move` → 原生端 `set_outer_position`；放開送 `savePos` 記住位置）。
+- **兩個平台走同一套拖曳**（前端 `mousedown` 送 `dragStart`、`mousemove` 送 `move` → 原生端移動視窗；放開送 `savePos` 記住位置）。
+  - **視窗跟著原生游標移動**：`dragStart` 時原生端記下游標位置，之後每則 `move` 讀目前的原生游標，把與上一次的位移加到視窗目前位置（`src/daemon.rs` `native_cursor`、`move_window_by`）；`savePos` 時清掉。前端算的 `dx/dy` 是 CSS 像素，只用來判斷方向、是否算拖曳（>2px），不拿來移動視窗（拿不到原生游標時才備用）。
+    - 這樣縮放不是 100% 的螢幕（Windows 125% / 150%、macOS Retina）也完整跟上滑鼠，在縮放不同的螢幕之間拖也不會跳；用位移而非「起點 + 總位移」，是因為拖曳中泡泡出現 / 改大小會移動視窗。
+    - Windows：`GetCursorPos`（實體像素；tao 已把程式設為 per-monitor DPI aware，與視窗位置同座標系）。macOS：`NSEvent mouseLocation`（點），直接在點座標上搬視窗 frame，不經縮放比例換算。
+    - 不用 tao 的 `drag_window()`：Windows 會進入系統移動迴圈，網頁收不到 mouseup，拖曳動畫與單擊判斷會壞。
   - macOS 不用系統的「拖曳視窗背景」（`setMovableByWindowBackground` 關掉）：系統拖曳會把視窗頂端擋在選單列下方，寵物拉不到螢幕上方。改由程式設定位置，並把視窗的 `constrainFrameRect:toScreen:` 換成原樣回傳（`mac_disable_frame_constraint`；AppKit 程式設定位置時也會呼叫它，預設只限制頂端、不限制底部），上下都能拖出螢幕邊緣。
   - macOS 視窗沒焦點時第一下點擊預設只用來取得焦點、不傳進網頁（要點兩次才能拖）→ WebView 設 `with_accept_first_mouse(true)`，第一下就能拖曳 / 單擊。
-  - macOS 的位移要乘上縮放比例（前端是 CSS 像素 = 點，Retina 一點 = 2 實體像素），否則寵物只跟到滑鼠一半距離。Windows 照原本直接使用。
   - macOS 移動 / 改變視窗大小一律**當下同步設定**（`src/daemon.rs` `set_window_pos`、`mac_set_frame`，直接呼叫 `setFrame:display:`）：tao 的 `set_outer_position` / `set_inner_size` 在 macOS 是排進佇列稍後才執行，接連拖曳或開泡泡 / F1、F4 面板時會讀到舊位置，寵物上下飄移。Windows 照原本用 tao。
   - macOS 讀視窗大小用外框（`outer_size`，`src/daemon.rs` `content_rect`）：tao 的 `inner_size` 讀的是被 wry WebView 取代掉的 view，永遠是初始大小，用它計算會讓寵物每次改大小就往旁邊跑、F1～F4 面板被裁切。
 
 - **出現時不搶焦點**（兩個平台）：寵物出現時不會搶走正在操作的視窗焦點，點過寵物才取得焦點（之後快捷鍵可用）。
   - Windows：視窗先隱藏、以不啟用方式顯示（`WS_EX_NOACTIVATE`），WebView2 建立時也不取得焦點。
+- **置頂**（Windows）：除了建立視窗時設 always on top，顯示後再同步設一次 `HWND_TOPMOST`（`force_topmost`，不搶焦點）；每 10 秒的檢查（§10.1）發現 `WS_EX_TOPMOST` 掉了就補回並記一筆。macOS 用視窗層級（建立時設定）。
   - macOS：啟動時不把程式拉到前景（`set_activate_ignoring_other_apps(false)`），視窗用 `orderFrontRegardless` 顯示。
 
 ## 4.1 可點範圍
@@ -466,7 +470,7 @@ VS Code Copilot 與 Copilot CLI 會載入同一份 `hooks/hooks.json`（Claude �
 - 記錄的事件（只記錄、不改變寵物行為）：
   - 啟動（版本、系統、埠、執行檔路徑）、結束與原因（`--quit`、面板離開、沒有對話、視窗被關閉 / 銷毀、`--show` 重新啟動）。
   - 程式崩潰（panic）訊息；Windows WebView2 畫面程式失敗（種類、是否因此結束）。
-  - 每 10 秒檢查一次，**有變化才記**：螢幕配置、寵物中心是否在任一螢幕上、視窗是否顯示；macOS 另記是否在目前桌面（Spaces）、是否被完全遮住、視窗層級、透明度；Windows 另記是否被縮小。拖曳造成的位置變化不單獨記。
+  - 每 10 秒檢查一次，**有變化才記**：螢幕配置、寵物中心是否在任一螢幕上、視窗是否顯示；macOS 另記是否在目前桌面（Spaces）、是否被完全遮住、視窗層級、透明度；Windows 另記是否被縮小、是否置頂（`WS_EX_TOPMOST`，掉了會補回並記「置頂掉了，已補回」）。拖曳造成的位置變化不單獨記。
   - 畫面回應：每 10 秒請前端回一次 ping，10 秒內沒回記「畫面沒有回應」，恢復時記「畫面恢復回應」。
   - 檢查執行緒醒來時間隔超過 40 秒：記「暫停了約 N 秒」（系統睡眠 / 喚醒或很忙）。
   - 前端 JS 錯誤（`error`、`unhandledrejection`），每次啟動最多 50 則。
@@ -476,7 +480,7 @@ VS Code Copilot 與 Copilot CLI 會載入同一份 `hooks/hooks.json`（Claude �
 
 - 沒在跑：啟動（同 §1.1）。
 - 已經在跑：依序
-  1. 記下當下視窗狀態，重新顯示並放到最上層（不搶焦點，macOS 用 `orderFrontRegardless`），重新設定置頂。
+  1. 記下當下視窗狀態，重新顯示並放到最上層（不搶焦點，macOS 用 `orderFrontRegardless`），重新設定置頂（Windows 同步呼叫 `SetWindowPos(HWND_TOPMOST)`；tao 的 `set_always_on_top(true)` 在旗標沒變時不會動作，救不回被蓋掉的置頂）。
   2. 寵物中心不在任何螢幕上：移到作用中視窗旁（找不到就主螢幕中央），並記住新位置。
   3. 請畫面回 ping：2 秒內有回就結束；沒回就重新載入寵物頁（狀態下一秒由輪詢重送）。
   4. 重新載入 3 秒後再 ping 一次，2 秒內還是沒回（畫面程式卡死）：開一個新的常駐程式並結束目前這個。新程式會等通訊埠放開（最多約 3 秒）。重新啟動後對話清單從頭累積，下一個 hook 送來才恢復狀態。
@@ -487,6 +491,7 @@ VS Code Copilot 與 Copilot CLI 會載入同一份 `hooks/hooks.json`（Claude �
 
 | 日期 | 變更 |
 |------|------|
+| 2026-12-14 | §4 拖曳改為視窗跟著原生游標移動（Windows `GetCursorPos`、macOS `mouseLocation`），修正 Windows 縮放 125% / 150% 時寵物跟不上滑鼠、在縮放不同的螢幕間拖曳會跳；§4 / §10 Windows 顯示後與 `--show` 同步重設置頂，每 10 秒檢查置頂旗標、掉了補回並記錄；版本 1.3.24 |
 | 2026-12-08 | §1.1 斜線指令改為 sh / PowerShell 兩種寫法，修正 Windows VS Code Copilot 執行 `/pawpeek:*` 時呼叫 sh 啟動器（非 `.exe`）、`${CLAUDE_PLUGIN_ROOT}` 未代換而找不到程式；新增 `文件/.pawpeek/pawpeek-path.txt` 記錄執行檔位置供備援；版本 1.3.23 |
 | 2026-12-08 | 新增 §10：診斷紀錄 `文件/.pawpeek/logs/`（正式版也寫、保留 3 天，記啟動 / 結束原因、崩潰、螢幕與視窗變化、畫面回應、睡眠喚醒、前端錯誤）；`--show` 在已執行時改為把寵物叫回來（重新顯示、拉回螢幕、畫面沒回應就重新載入，仍沒回應就重新啟動）；新增 `/pawpeek:show`；版本 1.3.22 |
 | 2026-12-01 | §1.3 內建狐狸外觀重排列：第 4 列（`jumping`）改放打瞌睡、第 5 列（嚴重錯誤）改放頭暈、第 6 列（等待確認）改放愛心、第 8 列（工具出錯）改放趴下；每列格數改為 8、8、8、6、8、6、6、8、8；版本 1.3.20 |
